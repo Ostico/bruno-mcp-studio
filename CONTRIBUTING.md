@@ -27,12 +27,13 @@ a test-adequacy gate, and Test-Guard, which requires 95% line coverage of the `s
 your diff changed. A green local run does not predict the last one, so expect to add tests
 for every branch you introduce.
 
-A sixth, mutation testing, is on trial and blocks nothing. StrykerJS breaks the `src/` lines
-your diff added in small ways and lists the changes no test noticed, in the job summary. A line
+The test-adequacy gate also reads a mutation testing report. StrykerJS breaks the `src/` lines
+your diff added in small ways, and the gate fails when the tests notice fewer than 80% of the
+changes on lines they cover. The survivors are listed in its comment and the job summary. A line
 can be fully covered and still have a survivor: the test ran it and checked nothing. Some
 survivors change nothing a caller could see, so read them rather than chasing 100%. A pass is
 not proof either: it skips constants set at import, message texts and deleted lines, and can
-miss part of a statement that spans several lines. To skip the job, add the label
+miss part of a statement that spans several lines. To skip it, add the label
 `stryker-exception` and push.
 
 `npm run mutation` is the same run. It includes uncommitted changes, but a new file only after

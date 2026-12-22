@@ -16,6 +16,14 @@ cd "$(git rev-parse --show-toplevel)" || exit 1
 export MUTATION_BASE="${MUTATION_BASE:-origin/main}"
 report=reports/mutation/mutation.json
 
+# Test-Guard reads a missing report as a failed run, so a pass always leaves one.
+nothing_to_mutate() {
+    echo "$1: nothing to mutate."
+    mkdir -p "$(dirname "$report")"
+    echo '{"schemaVersion": "2", "thresholds": {"high": 80, "low": 60}, "files": {}}' > "$report"
+    exit 0
+}
+
 merge_base="$(git merge-base "$MUTATION_BASE" HEAD)" || exit 1
 changed="$(git diff --no-renames --numstat "$merge_base" -- src | awk -F '\t' '$1 != "0" { print $3 }')" || exit 1
 
@@ -26,8 +34,7 @@ if [[ -z "$changed" || "$changed" == 'src/index.ts' ]]; then
     rm -f -- "$report"
     if git diff --quiet "$merge_base" -- \
         stryker.config.mjs tools/stryker jest.config.ts package.json package-lock.json; then
-        echo "No line of src/ to mutate was added since $MUTATION_BASE: nothing to mutate."
-        exit 0
+        nothing_to_mutate "No line of src/ to mutate was added since $MUTATION_BASE"
     fi
     # Without this, a change that breaks the setup would show on the next pull request.
     echo "Only the setup changed: trying it on src/tools/surface-metrics.ts."
@@ -44,8 +51,7 @@ status="${PIPESTATUS[0]}"
 if ((status != 0)); then
     if grep -q 'No tests were executed' "$log" \
         && grep -Eq 'Instrumented [1-9][0-9]* source file\(s\) with 0 mutant\(s\)' "$log"; then
-        echo "The changed lines hold nothing to mutate."
-        exit 0
+        nothing_to_mutate "The changed lines hold no code a mutation could break"
     fi
     exit "$status"
 fi
@@ -55,7 +61,7 @@ if ! grep -Eq 'Instrumented [1-9][0-9]* source file\(s\)' "$log"; then
     exit 1
 fi
 
-node - "$report" <<'JS'
+if ! node - "$report" <<'JS'
 const { readFileSync } = require('node:fs');
 const { files } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
 const mutants = Object.values(files).flatMap((file) => file.mutants);
@@ -74,3 +80,8 @@ if (count('Killed', 'Timeout', 'Survived', 'NoCoverage') === 0) {
   console.log(`No mutant was scored (${count('Ignored')} ignored, ${count('RuntimeError')} broke an import): this says little about the tests of this change.`);
 }
 JS
+then
+    # Test-Guard leaves errors out of the score too, so it must not judge this report.
+    mv -f -- "$report" "${report%.json}.unreliable.json"
+    exit 1
+fi
