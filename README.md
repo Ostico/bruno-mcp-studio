@@ -12,18 +12,16 @@ collections in place, then runs them — HTTP, WebSocket and gRPC, one identity 
 and reports per-request pass/fail you can re-run in CI.**
 
 An independent [Model Context Protocol](https://modelcontextprotocol.io) server for
-[Bruno](https://www.usebruno.com) collections. In August 2026 Bruno's own team announced
-an official one, [`usebruno/bruno-mcp`](https://github.com/usebruno/bruno-mcp), which
-wraps the `bru` CLI to discover and run requests. This server is aimed elsewhere: it
-**writes** collections as well as running them — non-destructively, at byte parity with
-Bruno's own writers — and its runner is in-process rather than a subprocess, which is
-what lets it offer caller-defined execution groups with their own variable store and
-cookie jar, concurrency inside a group, oauth2 and digest exchanged in memory, gRPC and
-WebSocket, and multi-identity authorization testing.
+[Bruno](https://www.usebruno.com) collections. Bruno's own team publishes an official one,
+[`usebruno/bruno-mcp`](https://github.com/usebruno/bruno-mcp), which also reads, writes and
+runs collections, and runs them through the `bru` CLI. This server runs requests in its own
+process instead. That is what lets it offer execution groups with their own variable store
+and cookie jar, concurrency inside a group, gRPC and WebSocket, and authorization tests
+across several identities in one call.
 
-If what you need is "list my collections and run one", the official server does that and
-will be the one Bruno supports. If you want an agent to build and maintain the suite,
-that is what this is for.
+If you want the server Bruno supports, with exactly the behaviour of `bru run`, use the
+official one. If you need several identities at once, or gRPC and WebSocket, this is the
+one built for it.
 
 It gives an AI agent in Claude Code, Claude Desktop, Cursor, Windsurf, VS Code or Codex CLI eighteen tools for API testing against a real Bruno collection: create and edit requests, read them back as structured JSON, manage environments and variables, write assertions and test scripts, then **run** the collection — auth, cookies, redirects, dependency ordering and all — and get the results back in the same turn. No Bruno GUI, no Bruno CLI, no shelling out. The collection it leaves on disk is a normal Bruno collection: your CI runs it with `bru run`, your teammates open it in the Bruno app.
 
@@ -46,7 +44,7 @@ I asked the agent that helps me to maintain this server to explain how its exper
 ## What the server does instead
 
 - **The agent stops guessing the format** — it calls a tool, the server writes the bytes, using Bruno's own grammar package
-- **Edits are partial merges** — `write_request` touches the fields you passed and leaves the rest of the file alone
+- **Edits are partial merges**: `write_request` changes the fields you passed and keeps the values of the rest
 - **It can read before it writes** — `read_request` returns structured JSON, the same shape for both formats
 - **It runs the requests itself** — vars, auth, assertions, dependency ordering, no `bru` binary needed
 - **No silent loss** — a field this server cannot model yet is carried back out wherever the format can hold it, and anything it cannot put on the wire is named in a run warning rather than dropped quietly into your repo
@@ -61,7 +59,20 @@ The server does not wrap the `bru` binary — it implements the request pipeline
 
 **A drift gate proves it.** Every file this server writes is parsed back with **Bruno's own reader**, per dialect, in the test suite. Asserting our bytes against our own expectations can only prove we are self-consistent; asserting them against the reader that Bruno itself uses is the only thing that catches the case where our output stops being Bruno's input. It has caught real ones — a file body that parsed cleanly and would have been sent with no body at all, for instance.
 
-The claim, then: run behaviour matches `bru run`, and every divergence found so far is closed. What keeps it closed is a test rather than a promise. Find one anyway and it is a bug worth an issue.
+The claim, then: the files are Bruno's, and for what this server implements, a run is meant to behave as `bru run` does. A difference that is not listed below is a bug worth an issue.
+
+### What `bru run` does and this server does not
+
+- **Auth:** AWS Signature v4, NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused.
+- **Script API:** only the calls listed under [Scripts](#scripts) exist. There is no `require()`, `bru.sendRequest`, `bru.runRequest`, `bru.runner`, `bru.setNextRequest`, `bru.setEnvVar` or `bru.cookies`, among others.
+- **Workspace global environments** are not read.
+- **The shell's environment** is not exposed as `{{process.env.NAME}}`, on purpose. Only the collection's `.env` file is.
+
+### What it does differently on purpose
+
+- `bru.setVar` wins over a data row. In Bruno the row wins.
+- A value captured from a response is inserted as text and never expanded again.
+- A generator such as `{{$guid}}` inside a list of a JSON data row is run. Bruno sends the literal text.
 
 ## The contract
 
@@ -73,21 +84,25 @@ Requires **Node.js >= 22**. CI tests 22.x and 24.x.
 
 ## Which Bruno MCP server should I use?
 
-There are several, they do genuinely different jobs, and the honest answer is not always this one. Every row below was read out of that project's own README or source, August 2026.
+There are several, they do genuinely different jobs, and the honest answer is not always this one. The official server's row was read out of version 0.1.0 in December 2026, the others out of each project's own README or source in August 2026.
 
 | Server | What it is | Writes | Reads | Runs | `.bru` / `.yml` | Needs `bru` | Tools |
 |---|---|---|---|---|---|---|---|
 | **this one** | Authors, reads and runs collections | Create + partial-merge edit | Structured JSON | Yes, own pipeline | both | no | 18 |
-| [usebruno/bruno-mcp](https://github.com/usebruno/bruno-mcp) | **The official one**, from Bruno's own team — discovers and runs requests. Announced Aug 2026; at the time of writing its first implementation is an open draft | no | Request metadata | Yes, via the CLI | `.bru` | **yes** (bundled) | 3 |
+| [usebruno/bruno-mcp](https://github.com/usebruno/bruno-mcp) | **The official one**, from Bruno's own team. Finds, reads, writes and runs collections. Published on npm as `@usebruno/mcp`, 0.1.0 since November 2026 | Create + edit, HTTP and GraphQL | Structured JSON | Yes, via the CLI, HTTP and GraphQL | both | **yes** (bundled) | 17 |
 | [`@dmpv/bruno-mcp`](https://github.com/TheDMPV/bruno-mcp) | Read-only index and search over a collection | no | Ranked search, sanitised contracts, stored examples | no | both | no | 8 |
 | [hungthai1401/bruno-mcp](https://github.com/hungthai1401/bruno-mcp) | Runs a collection | no | no | Yes, via the CLI | `.bru` | **yes** | run only |
 | [jcr82/bruno-mcp-server](https://github.com/jcr82/bruno-mcp-server) | Runs and inspects collections, with report files | no | Yes | Yes, via the CLI | `.bru` | **yes** | 9 |
 | [djkz/bruno-api-mcp](https://github.com/djkz/bruno-api-mcp) | Turns each request into its own MCP tool | no | Exposes them as tools | One at a time | `.bru` | no | one per request |
 | [macarthy/bruno-mcp](https://github.com/macarthy/bruno-mcp) | Generates collection files — the project this forked from, inactive since Jul 2025 | Create only | no | no | `.bru` | n/a | 8 |
 
-Pick one of the others if: you want **the server Bruno itself maintains**, and whatever support and longevity that implies (usebruno — the official one, and the reasonable default for "discover and run" once it ships); you want an agent to **understand a large existing collection** without any risk of writing to it, and search it by intent (dmpv, first published July 2026 and at 0.x — new, and interesting); you already have the `bru` CLI in your image and only ever need "run this collection" (hungthai1401); or you want the agent to **call your API through your existing requests** as if each were a native tool (djkz).
+Pick one of the others if: you want **the server Bruno itself maintains**, with the support and longevity that implies, or you need AWS v4, NTLM or WSSE auth or the full script API, which [this one does not have](#what-bru-run-does-and-this-server-does-not) (usebruno, and the reasonable default for one identity over HTTP); you want an agent to **understand a large existing collection** without any risk of writing to it, and search it by intent (dmpv, first published July 2026 and at 0.x, so new, and interesting); you already have the `bru` CLI in your image and only ever need "run this collection" (hungthai1401); or you want the agent to **call your API through your existing requests** as if each were a native tool (djkz).
 
-Pick this one if: you want the agent to **write** the collection and not just read or run it, you are on `.yml` opencollection format, you need the run to happen **without installing the Bruno CLI**, or you care that what lands in your repo is byte-comparable to what the Bruno app writes.
+Pick this one if:
+
+- you test **several identities in one run**, each with its own variables and cookies, serial or concurrent;
+- your collection holds **gRPC or WebSocket** requests that have to be written or run;
+- you want secrets passed to a run to **stay in memory**. The official server passes run variables to `bru` as command-line arguments.
 
 On the fork parent specifically, since this project owes it its existence: [macarthy/bruno-mcp](https://github.com/macarthy/bruno-mcp) registers eight tools — <!-- foreign-tool-names:start -->`create_collection`, `create_request`, `create_environment`, `create_crud_requests`, `create_test_suite`, `add_test_script`, `list_collections`, `get_collection_stats`<!-- foreign-tool-names:end -->. It writes `.bru` files and does not read a request back, run anything, or expose an edit tool; a `updateRequest` helper exists in its `src/bruno/request.ts` but no MCP tool reaches it.
 
@@ -98,7 +113,7 @@ On the fork parent specifically, since this project owes it its existence: [maca
 - **Collections** — create and organise them, or discover the ones Bruno already knows from its `workspace.yml`. A collection this server creates is written to disk and not registered in that file, so `list_collections` will not show it and the Bruno GUI will not list it until someone opens it there once — everything else takes the path directly
 - **Requests** — every HTTP method, with headers, query and path params, bodies, auth, assertions, vars and settings
 - **Read back** — `read_request` and `read_environment` return structured JSON, identical for `.bru` and `.yml`, so an agent can inspect before it edits
-- **Partial-merge edits** — `write_request` changes only the fields you pass and leaves the rest of the file alone
+- **Partial-merge edits**: `write_request` changes only the fields you pass and keeps the values of the rest
 - **CRUD and suites** — five-request CRUD sets, and test suites with topological dependency ordering
 - **Environments** — create, replace, merge, or patch a single variable
 - **Dual format** — `.bru` (legacy) and `.yml` (opencollection), auto-detected; `.yaml` is read and flagged
@@ -551,6 +566,7 @@ Scripts run in a V8 context inside a forked process (see [Security](#security)).
 | `res.getResponseTime()` | ms |
 | `res(path, ...fns)` | Bruno's query language over the body: `res("data.pets..name")` descends to every `name`, `[0]` indexes, `[?]` filters or maps with a callback. Also valid as an assertion's left-hand side, where the syntax could not appear bare |
 | `bru.setVar(name, v)` `bru.getVar(name)` | Pass values to later requests as `{{name}}` |
+| `bru.getEnvVar(name)` `bru.hasEnvVar(name)` | The environment alone, whatever a script has set. Read-only |
 | `bru.sleep(ms)` | Also `setTimeout`/`setInterval` and their `clear*` |
 | `atob(s)` `btoa(s)` | base64, in both script kinds. Enough to read a JWT payload without a second request |
 
@@ -798,7 +814,9 @@ The collection it produces is a normal Bruno collection, so CI runs it with `bru
 
 ### Will it rewrite files the Bruno app wrote?
 
-Only the fields you asked to change. an edit through `write_request` is a partial merge, a key this server does not model is carried back out where the format can carry it — `.yml` throughout, and `.bru` wherever its grammar has a dictionary block to hold it — and every write is verified against Bruno's own reader in the test suite. Deletes need an explicit `confirm: true`.
+It changes only the values you asked to change, but it does write the file again. An edit through `write_request` is a partial merge, and a key this server does not model is carried back out where the format can carry it: `.yml` throughout, and `.bru` wherever its grammar has a dictionary block to hold it. Every write is verified against Bruno's own reader in the test suite. Deletes need an explicit `confirm: true`.
+
+Two things do not survive an edit to a `.yml` request: YAML comments are dropped, and Bruno's default `settings` are written out if the file had none. Keep collections in Git, so an edit can be reviewed.
 
 ### Which MCP clients work?
 
@@ -824,7 +842,7 @@ It started as a fork of [macarthy/bruno-mcp](https://github.com/macarthy/bruno-m
 
 No. Bruno is a product of [usebruno](https://www.usebruno.com) and its name and trademarks belong to them. This is a community project that reads Bruno's open-source packages to stay compatible with them; it is not endorsed by or affiliated with usebruno.
 
-Bruno's own team announced an official MCP server, [`usebruno/bruno-mcp`](https://github.com/usebruno/bruno-mcp), in August 2026. This is not it, and does not compete for that role — see [Which Bruno MCP server should I use?](#which-bruno-mcp-server-should-i-use) for what each is good at.
+Bruno's own team publishes an official MCP server, [`usebruno/bruno-mcp`](https://github.com/usebruno/bruno-mcp). This is not it; see [Which Bruno MCP server should I use?](#which-bruno-mcp-server-should-i-use) for what each is good at.
 
 ## Upgrading to 2.5.0 — four tools were merged into `write_request`
 
