@@ -43,8 +43,8 @@ import { VariableScope } from './variable-scope.js';
  * which finds an exact name before it walks a path, so its placeholder is still
  * there for the second.
  *
- * An object or a list from a JSON data row goes to `interpolate` as itself, and is
- * walked when a path into it is looked up. Its JSON text would be walked too, by
+ * Any value of a JSON data row that is not text goes to `interpolate` as itself, and
+ * is walked when a path into it is looked up. Its JSON text would be walked too, by
  * character: `{{tags[0]}}` of an empty list would come out as `[`.
  */
 export function prepareVariables(
