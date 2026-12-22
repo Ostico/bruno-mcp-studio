@@ -56,6 +56,9 @@ export interface RootChain {
   scripts: ScriptLayer[];
   /** `scripts.flow` from `bruno.json`; `sandwich` when there is no config. */
   scriptFlow: ScriptFlow;
+  /** From `bruno.json`, or from the root file of a `.yml` collection. */
+  collectionName?: string;
+  collectionPath: string;
 }
 
 interface ParsedRoot {
@@ -65,6 +68,8 @@ interface ParsedRoot {
   vars: YamlVar[];
   postResponseVars: YamlVar[];
   scripts?: ScriptLayer;
+  /** `info.name`, which only a YAML root holds. */
+  name?: string;
 }
 
 const EMPTY: ParsedRoot = {
@@ -214,6 +219,7 @@ function parseYamlRoot(content: string, source: string): ParsedRoot {
     vars: variablesFromYaml(request.variables),
     postResponseVars: postResponseVarsFromYaml(request.actions),
     scripts: scriptLayer(source, request as RootScriptSource),
+    name: parsed.info?.name,
   };
 }
 
@@ -259,19 +265,22 @@ async function readFirst(
  */
 export function createRootLoader(collectionPath: string) {
   const cache = new Map<string, Promise<ParsedRoot>>();
-  let flow: Promise<ScriptFlow> | undefined;
+  let config: Promise<{ flow: ScriptFlow; name?: string }> | undefined;
   let env: ReturnType<typeof dotEnv> | undefined;
 
   /**
-   * `bruno.json` decides the post-response order and belongs to the collection,
-   * so it is read once per run. Absent or unreadable means the default: a `.yml`
+   * `bruno.json` names the collection and decides the post-response order. It
+   * belongs to the collection, so it is read once per run. Absent or unreadable means the default: a `.yml`
    * collection has no `bruno.json` at all, and that is not a fault to report.
    */
-  function scriptFlow(): Promise<ScriptFlow> {
-    flow ??= readFile(join(collectionPath, 'bruno.json'), 'utf-8')
-      .then((raw) => scriptFlowFrom(JSON.parse(raw)))
-      .catch((): ScriptFlow => 'sandwich');
-    return flow;
+  function brunoConfig(): Promise<{ flow: ScriptFlow; name?: string }> {
+    config ??= readFile(join(collectionPath, 'bruno.json'), 'utf-8')
+      .then((raw) => {
+        const parsed = JSON.parse(raw);
+        return { flow: scriptFlowFrom(parsed), name: parsed.name };
+      })
+      .catch(() => ({ flow: 'sandwich' as const }));
+    return config;
   }
 
   /**
@@ -344,6 +353,7 @@ export function createRootLoader(collectionPath: string) {
 
       const [collectionRoot, ...folders] = roots;
       const { values, notes } = await dotEnv();
+      const { flow, name } = await brunoConfig();
       return {
         headers,
         auth,
@@ -353,7 +363,9 @@ export function createRootLoader(collectionPath: string) {
         postResponseVars: roots.flatMap((root) => root.postResponseVars),
         dotEnv: values,
         scripts,
-        scriptFlow: await scriptFlow(),
+        scriptFlow: flow,
+        collectionName: name ?? collectionRoot.name,
+        collectionPath,
       };
     },
   };

@@ -58,18 +58,20 @@ export function scopeVariables(
   row: DataRow = {},
 ): VariableScope {
   const scope = new VariableScope();
-  const layer = (vars: YamlVar[] = []): void => {
+  const layer = (own: Map<string, string>, vars: YamlVar[] = []): void => {
     for (const { name, value, disabled } of vars) {
       if (disabled === true) continue;
       const below = scope.get(name);
-      scope.set(name, substitute(value, new Map(below === undefined ? [] : [[name, below]])));
+      const settled = substitute(value, new Map(below === undefined ? [] : [[name, below]]));
+      scope.set(name, settled);
+      own.set(name, settled);
     }
   };
 
-  layer(roots?.collectionVars);
+  layer(scope.layers.collection, roots?.collectionVars);
   for (const [name, value] of environment) scope.set(name, value);
-  layer(roots?.folderVars);
-  layer(request.vars?.preRequest);
+  layer(scope.layers.folder, roots?.folderVars);
+  layer(scope.layers.request, request.vars?.preRequest);
   for (const [name, value] of Object.entries(row)) {
     if (typeof value === 'string') scope.set(name, value);
     else scope.setNested(name, value);
@@ -78,24 +80,6 @@ export function scopeVariables(
     scope.set(`process.env.${name}`, value);
   }
   return scope;
-}
-
-/**
- * The environment layer as `bru.getEnvVar` answers it: that layer's names only,
- * with the placeholders in each value resolved. A generator such as `{{$guid}}`
- * written in the environment runs again for each script, so it does not match
- * the value the request was sent with.
- *
- * `prepared` is already fully expanded, so one pass is enough, and it must be
- * only one: a captured response value in there is text, not a template.
- */
-export function environmentForScripts(
-  environment: Map<string, string>,
-  prepared: Map<string, string>,
-): Record<string, string> {
-  return Object.fromEntries(
-    Array.from(environment, ([name, value]) => [name, substitute(value, prepared)]),
-  );
 }
 
 /**

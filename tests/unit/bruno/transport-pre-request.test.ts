@@ -168,7 +168,7 @@ describe('a pre-request script on a WebSocket request', () => {
 
     await run(root, { room: 'lobby' });
 
-    expect(wsInput().headerOverrides).toEqual({ Authorization: 'Bearer from-script' });
+    expect(wsInput().headerChanges).toEqual({ headers: { Authorization: 'Bearer from-script' } });
   });
 
   it('warns that req.setBody is not applied, rather than guessing a message', async () => {
@@ -228,7 +228,7 @@ describe('a pre-request script on a gRPC request', () => {
 
     await run(root, { room: 'lobby' });
 
-    expect(grpcInput().metadataOverrides).toEqual({ 'x-trace': 'abc' });
+    expect(grpcInput().metadataChanges).toEqual({ headers: { 'x-trace': 'abc' } });
   });
 
   it('honours req.setUrl as the target', async () => {
@@ -350,11 +350,24 @@ describe('a transport request with no script and no collection or folder root', 
       vars,
       envVars: new Map(),
       label: 'WS',
-      url: 'ws://feed.test/lobby',
-      headers: {},
+      target: () => ({ url: 'ws://feed.test/lobby', headers: {} }),
     } as unknown as Parameters<typeof runTransportPreRequest>[0]);
 
-    expect(outcome).toEqual({ vars, warnings: [] });
+    expect(outcome).toEqual({
+      vars,
+      warnings: [],
+      request: {
+        name: 'Socket',
+        tags: [],
+        authMode: undefined,
+        pathParams: [],
+        url: 'ws://feed.test/lobby',
+        method: 'WS',
+        headers: {},
+        body: null,
+        timeout: undefined,
+      },
+    });
     expect(scriptRunner.runPreRequestScript).not.toHaveBeenCalled();
   });
 });
@@ -375,5 +388,71 @@ describe('a data row with nested values on a transport request', () => {
 
       expect(varsOf(input()).get('user.name')).toBe('alice');
     }
+  });
+});
+
+describe('the other req setters on a transport request', () => {
+  const UNUSED = 'req.setMethod("PUT"); req.setMaxRedirects(1); req.setTimeout(700);';
+
+  it('a gRPC call takes the timeout as its deadline, and names the two it has no use for', async () => {
+    const result = await run(await collection('r.yml', grpcRequest(UNUSED)));
+    expect(grpcInput().timeoutMs).toBe(700);
+    expect(result.groups[0].results[0].warnings).toEqual([
+      'A pre-request script called req.setMethod(), req.setMaxRedirects(), which a GRPC request has no use for',
+    ]);
+  });
+
+  it('a gRPC call keeps the timeout its settings give, and says so', async () => {
+    const authored = grpcRequest('req.setTimeout(700);').replace('runtime:', 'settings:\n  timeout: 900\nruntime:');
+    const result = await run(await collection('r.yml', authored));
+    expect(grpcInput().timeoutMs).toBe(900);
+    expect(result.groups[0].results[0].warnings).toEqual([expect.stringContaining('takes precedence over req.setTimeout()')]);
+  });
+
+  it('a WebSocket session has no use for any of the three', async () => {
+    const result = await run(await collection('r.yml', wsRequest(UNUSED)));
+    expect(result.groups[0].results[0].warnings).toEqual([
+      'A pre-request script called req.setMethod(), req.setMaxRedirects(), req.setTimeout(), which a WS request has no use for',
+    ]);
+  });
+
+  it.each([
+    ['WebSocket', wsRequest, 'X-Room'],
+    ['gRPC', grpcRequest, 'x-room'],
+  ])('%s: a test reads the values the script wrote', async (kind, request, header) => {
+    const tests = `    - type: tests
+      code: |
+        bru.setVar("seen", JSON.stringify([req.getUrl(), req.getHeader("${header}"), req.getTimeout()]));
+`;
+    const root = await collection('r.yml', request('bru.setVar("room", "scripted"); req.setTimeout(700);') + tests);
+    const result = await RequestExecutor.executeCollection(root, {
+      scriptRunner: TestRunner, variables: { room: 'authored' }, captureVariables: ['seen'],
+    });
+    expect(JSON.parse(result.groups[0].capturedVariables!.seen!)).toEqual(
+      kind === 'gRPC' ? ['grpc://svc.test:50051', 'scripted', 700] : ['ws://feed.test/scripted', 'scripted', null],
+    );
+  });
+
+  it('removals and replacements reach the transport', async () => {
+    await run(await collection('r.yml', wsRequest('req.deleteHeader("X-Room");')));
+    expect(wsInput().headerChanges).toEqual({ deletedHeaders: ['X-Room'] });
+    await run(await collection('r.yml', grpcRequest('req.setHeaders({ a: "1" });')));
+    expect(grpcInput().metadataChanges).toEqual({ replaceHeaders: true, headers: { a: '1' } });
+  });
+
+  it.each([
+    ['WebSocket', wsRequest, 'WS', 'Socket'],
+    ['gRPC', grpcRequest, 'GRPC', 'Streamer'],
+  ])('%s: a test reads the request that was sent', async (_kind, request, label, name) => {
+    const tests = `    - type: tests
+      code: |
+        test("req", function () {
+          expect(JSON.stringify([req.getMethod(), req.getName(), req.getHeader("x-added"), req.getUrl(), res.getUrl()]))
+            .to.equal(JSON.stringify(["${label}", "${name}", "1", "ws://other.test/x", "ws://other.test/x"]));
+        });
+`;
+    const root = await collection('r.yml', request('req.setHeader("x-added", "1"); req.setUrl("ws://other.test/x");') + tests);
+    const result = await run(root);
+    expect(result.groups[0].results[0].tests).toEqual([expect.objectContaining({ status: 'pass' })]);
   });
 });

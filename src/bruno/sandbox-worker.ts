@@ -1,5 +1,5 @@
 import vm from 'node:vm';
-import { TestResult, MockResponseData, MockRequestData, ScriptResult, PreRequestScriptResult, RequestMutations, SandboxAssertion } from './types.js';
+import { TestResult, MockResponseData, MockRequestData, ScriptResult, PreRequestScriptResult, SandboxAssertion, ScriptScope } from './types.js';
 import { describeSandboxError, isTimeoutMessage } from './sandbox-errors.js';
 import {
   detectDoubleParse,
@@ -14,6 +14,8 @@ import {
 } from './sandbox-assert.js';
 import { SANDBOX_BASE64_LIB } from './sandbox-base64.js';
 import { SANDBOX_EXPECT_LIB } from './sandbox-expect-lib.js';
+import { readSandboxJson } from './sandbox-json.js';
+import { buildReqScript, extractReqMutations } from './sandbox-req-lib.js';
 import { SANDBOX_CLOCK_LIB, runScriptWithClock } from './sandbox-clock.js';
 import { sandboxQueryLib } from './sandbox-query.js';
 
@@ -36,6 +38,22 @@ interface SandboxTestResult {
   error?: string;
 }
 
+
+/** The size of a response as Bruno counts it: its status line and headers as HTTP/1.1 text, and its body. */
+function responseSize(response: MockResponseData): { header: number; body: number; total: number } {
+  const { 'set-cookie': joined, ...headers } = response.headers;
+  const cookies = response.setCookies ?? (joined === undefined ? [] : [joined]);
+  const lines = [
+    `HTTP/1.1 ${response.status} ${response.statusText}`,
+    ...Object.entries(headers).map(([name, value]) => `${name}: ${value}`),
+    ...cookies.map((cookie) => `set-cookie: ${cookie}`),
+    '',
+    '',
+  ];
+  const header = Buffer.byteLength(lines.join('\r\n'));
+  const body = response.bodySize ?? Buffer.byteLength(response.rawBody ?? '');
+  return { header, body, total: header + body };
+}
 
 /**
  * JS source for test() function and res proxy, injected into sandbox.
@@ -61,6 +79,8 @@ function buildSandboxSetupScript(responseData: MockResponseData): string {
     setCookies: responseData.setCookies,
     // A WebSocket session's own outcome. Absent for HTTP, where there is none.
     session: responseData.session,
+    url: responseData.url,
+    size: responseSize(responseData),
   });
 
   return `
@@ -105,6 +125,20 @@ res.getHeader = function(name) {
 };
 res.getBody = function() { return __resData.body; };
 res.getResponseTime = function() { return __resData.responseTime; };
+// Where the response came from: after redirects, the last URL asked.
+res.getUrl = function() { return __resData.url !== undefined ? __resData.url : null; };
+// Bytes, as { header, body, total }. A copy, so a script cannot change it.
+res.getSize = function() { return Object.assign({}, __resData.size); };
+// Replaces the body for the rest of this script and for the assertions after
+// it. The run still reports the body the server sent.
+res.setBody = function(body) {
+  __resData.body = body !== null && typeof body === 'object' ? JSON.parse(JSON.stringify(body)) : body;
+  res.body = __resData.body;
+  var text = body === null || body === undefined ? '' : typeof body === 'string' ? body : JSON.stringify(body);
+  // One escape per UTF-8 byte: the sandbox has no Buffer to count them with.
+  var bytes = encodeURIComponent(String(text).replace(/[\\ud800-\\udfff]/gu, '\\ufffd')).replace(/%../g, '.').length;
+  __resData.size = { header: __resData.size.header, body: bytes, total: __resData.size.header + bytes };
+};
 // Each Set-Cookie value, unparsed and unjoined. res.getHeader('set-cookie')
 // gives the same cookies comma-joined into one string, and that string cannot
 // be split safely -- an Expires attribute contains a comma. Always an array,
@@ -154,6 +188,7 @@ res.statusText = __resData.statusText;
 res.headers = __resData.headers;
 res.body = __resData.body;
 res.responseTime = __resData.responseTime;
+res.url = res.getUrl();
 // The session's outcome as properties too, for the same reason: a declared
 // assert block reaches for "res.stopReason: eq timeout", where a call is not
 // valid syntax. Absent rather than null-filled on HTTP, so an assertion written
@@ -209,66 +244,6 @@ var test = function(description, callback) {
 }
 
 /**
- * JS source for req proxy and __reqMutations tracker, injected into pre-request sandbox.
- * No test(), expect(), or res object — pre-request scripts only mutate the request.
- */
-function buildPreRequestSandboxScript(requestData: MockRequestData): string {
-  const reqJson = JSON.stringify({
-    url: requestData.url,
-    method: requestData.method,
-    headers: requestData.headers,
-    body: requestData.body,
-  });
-
-  return `
-var __reqData = JSON.parse(${JSON.stringify(reqJson)});
-var __reqMutations = {};
-
-// Serialised INSIDE the context, for the same reason the results accumulator and
-// the variable store are: __reqMutations is a plain global, so sandboxed code can
-// replace it with an object carrying getters, or with a Proxy. Handing that to
-// the host means those traps run on the host stack after runInContext has
-// returned, where the V8 interrupt implementing the timeout is no longer armed,
-// and a spinning getter hangs the process with no timeout able to stop it.
-// Stringifying here runs them under the timeout instead, and the host receives
-// only inert JSON. An unserialisable tracker degrades to no mutations rather
-// than taking the run down.
-function __reqMutationsJson() {
-  try {
-    return JSON.stringify(__reqMutations);
-  } catch (e) {
-    return '{}';
-  }
-}
-
-var req = Object.create(null);
-req.getUrl = function() { return __reqMutations.url !== undefined ? __reqMutations.url : __reqData.url; };
-req.getMethod = function() { return __reqData.method; };
-req.getHeaders = function() {
-  var h = {};
-  for (var k in __reqData.headers) { h[k] = __reqData.headers[k]; }
-  if (__reqMutations.headers) {
-    for (var k in __reqMutations.headers) { h[k] = __reqMutations.headers[k]; }
-  }
-  return h;
-};
-req.getHeader = function(name) {
-  if (__reqMutations.headers && __reqMutations.headers[name] !== undefined) {
-    return __reqMutations.headers[name];
-  }
-  return __reqData.headers[name] !== undefined ? __reqData.headers[name] : null;
-};
-req.getBody = function() { return __reqMutations.body !== undefined ? __reqMutations.body : __reqData.body; };
-req.setUrl = function(url) { __reqMutations.url = url; };
-req.setHeader = function(name, value) {
-  if (!__reqMutations.headers) { __reqMutations.headers = {}; }
-  __reqMutations.headers[name] = value;
-};
-req.setBody = function(body) { __reqMutations.body = body; };
-`;
-}
-
-/**
  * JS source that defines the `bru` variable store INSIDE the sandbox realm.
  *
  * Security-critical. bru.setVar/getVar must NOT be host-realm closures. A
@@ -307,14 +282,55 @@ const SANDBOX_BRU_LIB = `
   // getEnvVar answers, which is how Bruno's two stores behave.
   var envStore = Object.create(null);
   var api = Object.create(null);
-  api.setVar = function(name, value) { store[name] = value; written[name] = value; };
+  //   runtime  - what scripts have set: in earlier requests, seeded by
+  //              __bruSeedScope, and in this one.
+  //   hidden   - the authored value a runtime one of the same name covers, so
+  //              that deleting the runtime one brings it back.
+  //   scope    - the other layers and the names of things, one object each.
+  var runtime = Object.create(null);
+  var hidden = Object.create(null);
+  var scope = {};
+  function own(object, name) { return Object.prototype.hasOwnProperty.call(object, name); }
+  function layer(name) { return scope[name] || {}; }
+  function read(from, name) { return own(layer(from), name) ? layer(from)[name] : undefined; }
+  api.setVar = function(name, value) {
+    if (!own(runtime, name) && own(store, name)) { hidden[name] = store[name]; }
+    store[name] = value;
+    runtime[name] = value;
+    // JSON drops undefined, and then a variable set from a field the response
+    // does not have would keep the value an earlier request gave it.
+    written[name] = value === undefined ? null : value;
+  };
+  api.hasVar = function(name) { return own(runtime, name); };
+  // Written as null, which is how the run's store spells a removal.
+  api.deleteVar = function(name) {
+    if (!own(runtime, name)) { return; }
+    delete runtime[name];
+    delete store[name];
+    if (own(hidden, name)) { store[name] = hidden[name]; }
+    written[name] = null;
+  };
+  api.deleteAllVars = function() { Object.keys(runtime).forEach(api.deleteVar); };
+  api.getAllVars = function() { return Object.assign({}, runtime); };
   api.getVar = function(name) { return store[name]; };
   api.getEnvVar = function(name) { return envStore[name]; };
   // Distinguishes an environment variable set to an empty string from one that
   // was never set, which getEnvVar alone cannot: both read back as falsy.
-  api.hasEnvVar = function(name) {
-    return Object.prototype.hasOwnProperty.call(envStore, name);
-  };
+  api.hasEnvVar = function(name) { return own(envStore, name); };
+  api.getAllEnvVars = function() { return Object.assign({}, envStore); };
+  // One layer each, whatever overrides it for this request.
+  api.getCollectionVar = function(name) { return read('collection', name); };
+  api.hasCollectionVar = function(name) { return own(layer('collection'), name); };
+  api.getAllCollectionVars = function() { return Object.assign({}, layer('collection')); };
+  api.getFolderVar = function(name) { return read('folder', name); };
+  api.getRequestVar = function(name) { return read('request', name); };
+  // The collection's own .env file, not the environment of this process.
+  api.getProcessEnv = function(name) { return read('processEnv', name); };
+  api.getEnvName = function() { return scope.environmentName; };
+  api.getCollectionName = function() { return scope.collectionName; };
+  api.cwd = function() { return scope.collectionPath; };
+  // Bruno's name for a sandbox with no access to files or to Node.
+  api.isSafeMode = function() { return true; };
   // No setEnvVar. A write would have to reach the environment file to mean what
   // it means upstream, and nothing here writes one, so the honest surface is
   // read-only rather than a setter whose effect vanishes with the process.
@@ -344,6 +360,13 @@ const SANDBOX_BRU_LIB = `
     for (var i = 0; i < keys.length; i++) {
       if (keys[i] !== '__proto__') { envStore[keys[i]] = parsed[keys[i]]; }
     }
+  };
+  // The rest of what a script can ask about where it runs. Seeded after the
+  // merged variables, which already hold the runtime ones.
+  __bruSeedScope = function(json) {
+    scope = JSON.parse(json);
+    Object.assign(runtime, scope.runtime);
+    Object.assign(hidden, scope.hidden);
   };
   // Plain assignment, deliberately not "var". A top-level var creates a
   // non-configurable global binding, which makes a user-level "let bru" a
@@ -386,7 +409,11 @@ function buildSeedEnvVarsScript(envVariables?: Record<string, unknown>): string 
   return buildSeedCall('__bruSeedEnv', envVariables);
 }
 
-function buildSeedCall(fn: string, variables?: Record<string, unknown>): string {
+function buildSeedScopeScript(scope?: ScriptScope): string {
+  return buildSeedCall('__bruSeedScope', scope);
+}
+
+function buildSeedCall(fn: string, variables?: object): string {
   if (!variables) {
     return '';
   }
@@ -457,79 +484,6 @@ function extractBruVars(
 }
 
 /**
- * A url or header value as text, or undefined if it has no sensible text form.
- * Numbers and booleans are stringified the way the transport would stringify
- * them; objects and arrays are refused, since "[object Object]" on the wire is
- * never what the script meant.
- */
-function asTextValue(value: unknown): string | undefined {
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  return undefined;
-}
-
-/**
- * Best-effort read of the request mutations a pre-request script recorded.
- *
- * The sibling of extractBruVars, and security-critical for the same reason:
- * __reqMutations is an ordinary sandbox global, so a script can replace it with
- * an object whose `url` is a getter, or with a Proxy. Reading the object out and
- * touching its properties on the host would run that code on the HOST stack,
- * after runInContext returned and the V8 interrupt behind the timeout was
- * disarmed — a spinning getter would then hang the process with nothing able to
- * stop it. So the serialisation happens in-context, under the timeout, and only
- * a JSON string crosses back.
- *
- * Only the three fields the caller acts on are copied across. A url or header
- * value given as a non-string primitive is stringified, which is what the
- * transport would do with it anyway; anything else is dropped, since it could
- * only reach the wire as "[object Object]". So a script that hands back a
- * hostile shape loses those mutations rather than passing something unexpected
- * to the request builder. Same on every failure path: no tracker, an
- * unserialisable tracker, or a throw all yield no mutations.
- */
-function extractReqMutations(context: vm.Context, timeout: number): RequestMutations {
-  try {
-    const json = vm.runInContext(
-      'typeof __reqMutationsJson === "function" ? __reqMutationsJson() : null',
-      context,
-      { timeout },
-    );
-    if (typeof json !== 'string') {
-      return {};
-    }
-    const parsed: unknown = JSON.parse(json);
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {};
-    }
-    const raw = parsed as Record<string, unknown>;
-    const mutations: RequestMutations = {};
-    const url = asTextValue(raw.url);
-    if (url !== undefined) {
-      mutations.url = url;
-    }
-    if (raw.headers !== null && typeof raw.headers === 'object' && !Array.isArray(raw.headers)) {
-      // Rebuilt key by key, skipping __proto__, so the header map handed onward
-      // cannot carry a prototype into whatever the caller merges it with.
-      const headers: Record<string, string> = {};
-      for (const [key, value] of Object.entries(raw.headers as Record<string, unknown>)) {
-        const text = asTextValue(value);
-        if (key !== '__proto__' && text !== undefined) {
-          headers[key] = text;
-        }
-      }
-      mutations.headers = headers;
-    }
-    if ('body' in raw) {
-      mutations.body = raw.body;
-    }
-    return mutations;
-  } catch {
-    return {};
-  }
-}
-
-/**
  * A unit of sandbox work, shaped so it survives a JSON / structured-clone round
  * trip. This is what will cross the process boundary to the forked worker in the
  * child-process migration (PR-b); the shape is frozen in
@@ -540,7 +494,7 @@ export interface SandboxJob {
   script: string;
   /** Already resolved to a concrete value — the worker applies no default. */
   timeout: number;
-  /** Present when kind is 'pre-request'. */
+  /** What `req` answers from: the request about to be sent, or the one that was. */
   request?: MockRequestData;
   /** Present when kind is 'test'. */
   response?: MockResponseData;
@@ -559,6 +513,8 @@ export interface SandboxJob {
    * change what getEnvVar reports.
    */
   envVariables?: Record<string, unknown>;
+  /** What the other `bru` accessors answer from. */
+  scope?: ScriptScope;
   /**
    * Declared assertions to evaluate, present when kind is 'test'. Already
    * filtered to the enabled ones by the caller: a disabled assertion never
@@ -593,6 +549,7 @@ export function runPreRequestJob(
   timeout: number,
   variables?: Record<string, unknown>,
   envVariables?: Record<string, unknown>,
+  scope?: ScriptScope,
 ): PreRequestScriptResult {
     if (!script || script.trim().length === 0) {
       return { variables: {}, mutations: {} };
@@ -618,11 +575,13 @@ export function runPreRequestJob(
           // building an Authorization header from a credential pair is btoa.
           SANDBOX_BASE64_LIB +
           '\n' +
-          buildPreRequestSandboxScript(request) +
+          buildReqScript(request) +
           '\n' +
           buildSeedVarsScript(variables) +
           '\n' +
-          buildSeedEnvVarsScript(envVariables),
+          buildSeedEnvVarsScript(envVariables) +
+          '\n' +
+          buildSeedScopeScript(scope),
         { filename: 'bruno-sandbox-prelude.js' },
       );
 
@@ -710,10 +669,8 @@ const PENDING_NEVER_SETTLED =
  */
 function readRecordedResults(context: vm.Context, budget: number): TestResult[] {
   try {
-    const rawResults = (JSON.parse(
-      vm.runInContext('__resultsJson()', context, {
-        timeout: Math.max(1, budget),
-      }) as string,
+    const rawResults = (readSandboxJson(
+      context, '__resultsJson()', Math.max(1, budget),
     ) as SandboxTestResult[]) || [];
     return rawResults.map(raw =>
       raw.status === 'pending'
@@ -745,6 +702,8 @@ export function runTestJob(
   // argument list. It is not merged into `variables` because the two answer
   // different questions: see SandboxJob.envVariables.
   envVariables?: Record<string, unknown>,
+  scope?: ScriptScope,
+  request?: MockRequestData,
 ): ScriptResult {
     // Variables are passed in so an operand's {{var}} resolves the way Bruno's
     // assert runtime resolves it, against the same merged map the URL uses.
@@ -791,6 +750,10 @@ export function runTestJob(
           buildSeedVarsScript(variables) +
           '\n' +
           buildSeedEnvVarsScript(envVariables) +
+          '\n' +
+          buildSeedScopeScript(scope) +
+          '\n' +
+          (request ? buildReqScript(request) : '') +
           '\n' +
           SANDBOX_ASSERT_LIB +
           '\n' +
@@ -866,10 +829,8 @@ export function runTestJob(
       // in-context like the variable store: __results is a writable global, so
       // sandboxed code can leave getters on it, and reading the array directly
       // would run them host-side once the timeout no longer applies.
-      const rawResults = (JSON.parse(
-        vm.runInContext('__resultsJson()', context, {
-          timeout: budget(),
-        }) as string,
+      const rawResults = (readSandboxJson(
+        context, '__resultsJson()', budget(),
       ) as SandboxTestResult[]) || [];
       const results: TestResult[] = rawResults.map(raw =>
         raw.status === 'pending'
@@ -978,6 +939,7 @@ export function runJob(job: SandboxJob): SandboxJobResult {
         job.timeout,
         job.variables,
         job.envVariables,
+        job.scope,
       ),
     };
   }
@@ -991,6 +953,8 @@ export function runJob(job: SandboxJob): SandboxJobResult {
       job.assertions,
       job.postResponseVars,
       job.envVariables,
+      job.scope,
+      job.request,
     ),
   };
 }

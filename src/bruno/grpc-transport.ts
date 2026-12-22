@@ -35,12 +35,13 @@ import { gateTls, pinnedLookup } from './transport-trust.js';
 import { assertProtoImportsConfined, confineProtoPath, ProtoPathError } from './proto-path.js';
 import { redactMetadata } from './transport-redaction.js';
 import { applyAuth } from './auth-apply.js';
+import { transportHeaders } from './header-changes.js';
 import { substitute } from './env-loader.js';
 import { redactUrl } from './request-redaction.js';
 import { grpcResponse, type TransportOutcome } from './transport-verification.js';
 import type { RootChain } from './collection-roots.js';
 import type { GrpcResultDetail } from './transport-results.js';
-import type { YamlRequest } from './types.js';
+import type { HeaderChanges, YamlRequest } from './types.js';
 
 /** Schemes a gRPC target may carry. `grpc`/`grpcs` are Bruno's spelling. */
 const GRPC_SCHEMES = ['grpc', 'grpcs', 'http', 'https'] as const;
@@ -75,12 +76,12 @@ export interface GrpcExecutionInput {
    */
   urlOverride?: string;
   /**
-   * Metadata a pre-request script set with `req.setHeader`, applied over the
-   * request's own block and over auth's — last writer wins, as on the HTTP path.
+   * What a pre-request script changed on the metadata, applied over the request's
+   * own block and over auth's: last writer wins, as on the HTTP path.
    * Metadata is this transport's header surface: grpc-js puts it on the wire as
    * HTTP/2 headers, which is why auth's headers are merged into it below.
    */
-  metadataOverrides?: Record<string, string>;
+  metadataChanges?: HeaderChanges;
 }
 
 /** Everything a refusal needs: no channel was built and nothing was sent. */
@@ -168,7 +169,7 @@ export async function executeGrpcRequest(
   input: GrpcExecutionInput,
 ): Promise<TransportOutcome> {
   const {
-    request, vars, collectionRoot, rootChain, timeoutMs, oauth2Token, urlOverride, metadataOverrides,
+    request, vars, collectionRoot, rootChain, timeoutMs, oauth2Token, urlOverride, metadataChanges,
   } = input;
   const block = request.grpc;
   const warnings: string[] = [];
@@ -413,11 +414,7 @@ export async function executeGrpcRequest(
       : options,
   );
 
-  const metadataRecord = {
-    ...buildMetadata(request, subst),
-    ...headers,
-    ...(metadataOverrides ?? {}),
-  };
+  const metadataRecord = transportHeaders(buildMetadata(request, subst), headers, metadataChanges);
   const metadata = new grpc.Metadata();
   for (const [name, value] of Object.entries(metadataRecord)) {
     metadata.set(name, value);

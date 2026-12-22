@@ -273,7 +273,7 @@ describe('BrunoResponse', () => {
 describe('readBodyCapped (bounded response read)', () => {
   it('reads a small streamed body in full', async () => {
     const res = new Response('hello world');
-    expect(await readBodyCapped(res, 1000)).toEqual({ text: 'hello world', truncated: false });
+    expect(await readBodyCapped(res, 1000)).toEqual({ text: 'hello world', truncated: false, size: 11 });
   });
 
   it('caps a body larger than the limit and flags truncation', async () => {
@@ -306,7 +306,7 @@ describe('readBodyCapped (bounded response read)', () => {
 
   it('falls back to text() when the response has no stream body', async () => {
     const fake = { body: undefined, text: async () => 'from-text' } as unknown as Response;
-    expect(await readBodyCapped(fake, 1000)).toEqual({ text: 'from-text', truncated: false });
+    expect(await readBodyCapped(fake, 1000)).toEqual({ text: 'from-text', truncated: false, size: 9 });
   });
 
   it('exposes a positive default ceiling', () => {

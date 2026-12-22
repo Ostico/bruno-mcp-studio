@@ -22,7 +22,8 @@
 import { createHash } from 'node:crypto';
 import { validateUrl } from './url-validator.js';
 import { substitute } from './env-loader.js';
-import type { YamlRequest, YamlAuth } from './types.js';
+import { effectiveAuth } from './effective-auth.js';
+import type { YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
 
 /** The oauth2 block as the internal model carries it. */
@@ -166,18 +167,8 @@ export async function resolveOAuth2(
   cache: TokenCache,
   fetchFn: typeof fetch = fetch,
 ): Promise<TokenOutcome> {
-  // Whichever block is the request's target declares its auth. A gRPC or
-  // WebSocket request has no http block, and reading only that one meant an
-  // oauth2 credential on one of those kinds was never exchanged for a token —
-  // the request would then be sent with the mode applied and no token to apply.
-  const declared = yaml.http?.auth ?? yaml.grpc?.auth ?? yaml.websocket?.auth;
-  const mode = typeof declared === 'string' ? declared : declared?.type;
-  const effective: YamlAuth | undefined =
-    mode === 'inherit' ? rootChain?.auth : (declared as YamlAuth | undefined);
-
-  // `YamlAuth` is a mapping OR the bare string `inherit`; a bare token can only
-  // be a mode with no config, so it is never an oauth2 block.
-  if (!effective || typeof effective !== 'object' || effective.type !== 'oauth2') {
+  const effective = effectiveAuth(yaml, rootChain);
+  if (effective?.type !== 'oauth2') {
     return {};
   }
 

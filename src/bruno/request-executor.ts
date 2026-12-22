@@ -9,8 +9,10 @@ import {
 } from './response-headers.js';
 import { validateUrl, ssrfRemediation } from './url-validator.js';
 import { VariableStore } from './variable-store.js';
+import { runHttpPreRequest, describeHttpRequest } from './http-pre-request.js';
+import { resolveMaxRedirects, resolveTimeout } from './request-limits.js';
+import { scriptOptions, type ScriptSurroundings } from './script-scope.js';
 import { prepareVariables } from './variable-preparation.js';
-import type { DataRow, VariableScope } from './variable-scope.js';
 import {
   authoredPreRequestVarNames,
   collectCapturedVariables,
@@ -18,9 +20,7 @@ import {
 } from './captured-variables.js';
 import type { CapturedVariableReport } from './captured-variables.js';
 import {
-  mergePreRequest,
   mergePostResponse,
-  ownPreRequestScript,
   ownPostScripts,
 } from './script-merge.js';
 import { digestRetryHeader } from './auth-digest.js';
@@ -28,7 +28,7 @@ import { createTokenCache, resolveOAuth2, type TokenCache } from './auth-oauth2.
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { describeNetworkError } from './network-error.js';
 import {
-  assertionsInScope, environmentForScripts, postResponseVarsInScope, scopeVariables,
+  assertionsInScope, postResponseVarsInScope, scopeVariables,
 } from './request-vars.js';
 import { bruFileToYamlRequest, bruAuthToYamlAuth } from './bru-to-yaml.js';
 import type { ExecutionOptions } from './execution-options.js';
@@ -48,7 +48,6 @@ import {
 } from './cookie-jar.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
-import { scriptTimeoutMs } from './script-timeout.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { buildMetadata, executeGrpcRequest } from './grpc-transport.js';
 import type { TransportOutcome } from './transport-verification.js';
@@ -74,7 +73,6 @@ import type {
   RequestExecutionResult,
   TestResult,
   MockResponseData,
-  TimeoutSetting,
 } from './types.js';
 
 // The .bru -> YamlRequest translation, the credential-redaction helpers and the
@@ -92,63 +90,6 @@ interface BodyCaptureOptions {
   maxResponseBodyBytes: number;
 }
 
-
-const DEFAULT_TIMEOUT_MS = 30000;
-
-
-/**
- * The largest delay a timer honours. Above this Node does not refuse the value:
- * it emits a TimeoutOverflowWarning and silently uses 1 ms instead, which turns
- * "wait a very long time" into "fail immediately" — the opposite of what was
- * asked for.
- */
-const MAX_TIMEOUT_MS = 2 ** 31 - 1;
-
-/**
- * Reduce an authored `settings.timeout` to a delay AbortSignal.timeout will
- * accept, plus a warning when the authored value could not be honoured.
- *
- * The value comes straight from a collection file and nothing upstream of here
- * validates it, while AbortSignal.timeout accepts only a non-negative integer
- * below the timer ceiling. A fractional value, NaN, Infinity or anything past
- * the ceiling makes it throw, and it throws synchronously — so the construction
- * also has to happen inside the request's try/catch, or the RangeError escapes
- * as a rejected run instead of a failed request.
- *
- * Returning 0 means "send no signal": that is already Bruno's meaning for
- * `timeout: 0`, and it is the only honest reading of a delay too large for the
- * platform to represent.
- */
-function resolveTimeout(raw: TimeoutSetting | undefined): { timeoutMs: number; warning?: string } {
-  // `inherit` is answered the same way an absent value is, and deliberately
-  // without a warning: the authored value was honoured, not discarded. Bruno's
-  // app inherits an application-level preference here; this server has no
-  // preference layer, so the runner's own default is what there is to inherit.
-  if (raw === undefined || raw === 'inherit') {
-    return { timeoutMs: DEFAULT_TIMEOUT_MS };
-  }
-  const n = Number(raw);
-  if (Number.isNaN(n)) {
-    return {
-      timeoutMs: DEFAULT_TIMEOUT_MS,
-      warning: `settings.timeout is not a number; the default ${DEFAULT_TIMEOUT_MS}ms was used instead`,
-    };
-  }
-  if (n <= 0) {
-    return { timeoutMs: 0 };
-  }
-  if (n > MAX_TIMEOUT_MS) {
-    return {
-      timeoutMs: 0,
-      warning:
-        `settings.timeout (${n}) is above the maximum supported ${MAX_TIMEOUT_MS}ms; ` +
-        'the request was sent with no timeout',
-    };
-  }
-  // AbortSignal.timeout rejects a fractional delay outright, so truncate rather
-  // than let a `timeout: 1500.7` fail the request.
-  return { timeoutMs: Math.floor(n) };
-}
 
 /** Truncate a response body to a maximum byte length (UTF-8). */
 function capResponseBody(
@@ -178,24 +119,13 @@ interface VerificationOutcome {
  * could fail an assertion. Two copies would have drifted; the accumulated rules
  * below are exactly the kind that only get fixed once.
  */
-async function runVerification(params: {
-  yaml: YamlRequest;
-  rootChain?: RootChain;
+async function runVerification(params: ScriptSurroundings & {
   scriptRunner: ScriptRunner;
-  variableStore?: VariableStore;
-  baseVars: VariableScope;
-  /**
-   * The environment layer alone, for `bru.getEnvVar`. `baseVars` already
-   * contains these values and more, so this is not a fallback for it: it is the
-   * narrower question a script asks when it means "what was configured", not
-   * "what is in scope".
-   */
-  envVars: Map<string, string>;
+  /** The request that was sent, for a script to read as `req`. */
+  request: MockRequestData;
   response: MockResponseData;
 }): Promise<VerificationOutcome> {
-  const {
-    yaml, rootChain, scriptRunner, variableStore, baseVars, envVars, response,
-  } = params;
+  const { yaml, rootChain, scriptRunner, variableStore, baseVars, request, response } = params;
 
   const testScript = mergePostResponse(
     rootChain?.scripts ?? [],
@@ -224,18 +154,12 @@ async function runVerification(params: {
   }
 
   const scriptResult = await scriptRunner.runScript(testScript ?? '', response, {
-    // Same budget the pre-request script gets. Omitting it here left the
-    // post-response and tests scripts pinned to the runner's internal 5000ms
-    // default, so a request that raised settings.timeout still had its tests
-    // aborted at five seconds — and since tests are the slot most likely to
-    // wait on something, the setting looked like it did nothing at all.
-    timeout: scriptTimeoutMs(yaml.settings),
-    // Seed the current merged vars (env/collection/runtime plus anything the
-    // pre-request script wrote into the store) so a post-response script can
-    // read them via bru.getVar, and so a declared assertion's `{{var}}`
-    // operand resolves against the same map the URL was built from.
-    variables: Object.fromEntries(prepared),
-    envVariables: environmentForScripts(envVars, prepared),
+    // The same options the pre-request script gets, its time budget included:
+    // omitting that would pin these scripts to the runner's own 5000ms default
+    // whatever the request's settings.timeout says. The variables are read again
+    // from the store, so they hold what the pre-request script wrote.
+    ...scriptOptions(params, prepared),
+    request,
     assertions,
     postResponseVars,
   });
@@ -275,14 +199,10 @@ async function runVerification(params: {
  * is the earlier and more specific cause, exactly as a pre-request script error
  * outranks a dropped assertion on the HTTP path.
  */
-async function verifyTransport(params: {
+async function verifyTransport(params: ScriptSurroundings & {
   outcome: TransportOutcome;
-  yaml: YamlRequest;
-  rootChain?: RootChain;
   scriptRunner: ScriptRunner;
-  variableStore?: VariableStore;
-  baseVars: VariableScope;
-  envVars: Map<string, string>;
+  request: MockRequestData;
   extraWarnings: string[];
 }): Promise<RequestExecutionResult> {
   const { outcome, extraWarnings, ...rest } = params;
@@ -293,7 +213,7 @@ async function verifyTransport(params: {
   // author's assertions against a request that was never sent would report the
   // same single failure a second time in the wrong vocabulary.
   const verification = response
-    ? await runVerification({ ...rest, response })
+    ? await runVerification({ ...rest, response: { ...response, url: rest.request.url } })
     : { tests: [] as TestResult[] };
 
   const warnings = [
@@ -326,8 +246,23 @@ async function executeSingleRequest(
   rootChain?: RootChain,
   tokenCache: TokenCache = createTokenCache(),
   websocketOptions?: WebsocketRunOptions,
-  row?: DataRow,
+  group?: Pick<ResolvedGroup, 'row' | 'environment'>,
 ): Promise<RequestExecutionResult> {
+  // Every authored layer, below the runtime store: a request var overrides the
+  // environment, and anything bru.setVar wrote still overrides the request var.
+  const baseVars = scopeVariables(vars, yaml, rootChain, group?.row);
+  const surroundings: ScriptSurroundings = {
+    yaml, rootChain, variableStore, baseVars, envVars: vars, environmentName: group?.environment,
+  };
+
+  // Merge env + request vars with runtime vars (runtime takes precedence)
+  // Not baseVars as it stands when there is no store: authored values still have
+  // to be expanded against each other, which is what prepareVariables does with
+  // an empty runtime tier.
+  const effectiveVars = variableStore
+    ? variableStore.merge(baseVars)
+    : prepareVariables(baseVars, new Map());
+
   // The result for a request whose intended oauth2 credential could not be obtained.
   //
   // This used to be a warning on a request that went out anyway, which is a quiet
@@ -394,34 +329,29 @@ async function executeSingleRequest(
       // The same variable and oauth2 preparation the HTTP path does, in the same
       // order, because the transport substitutes into a target and a message the
       // same way a URL and a body are substituted into.
-      const grpcBase = scopeVariables(vars, yaml, rootChain, row);
-      const grpcVars = variableStore
-        ? variableStore.merge(grpcBase)
-        : prepareVariables(grpcBase, new Map());
-      const grpcOauth = await resolveOAuth2(yaml, rootChain, grpcVars, tokenCache);
-      const grpcUrl = substitute(yaml.grpc.url ?? '', grpcVars);
+      const grpcOauth = await resolveOAuth2(yaml, rootChain, effectiveVars, tokenCache);
+      const grpcTarget = (values: Map<string, string>) => ({
+        url: substitute(yaml.grpc?.url ?? '', values),
+        headers: buildMetadata(yaml, (value) => substitute(value, values)),
+      });
       if (grpcOauth.error) {
-        return oauth2Refused(grpcOauth.error, 'GRPC', grpcUrl);
+        return oauth2Refused(grpcOauth.error, 'GRPC', grpcTarget(effectiveVars).url);
       }
-      const { timeoutMs, warning } = resolveTimeout(yaml.settings?.timeout);
       // Before the transport, as on the HTTP path: this is the phase whose whole
       // point is to run before substitution, so a variable it writes reaches this
       // request's own placeholders through the vars it hands back.
       const pre = await runTransportPreRequest({
-        yaml,
-        rootChain,
+        ...surroundings,
         scriptRunner,
-        variableStore,
-        baseVars: grpcBase,
-        vars: grpcVars,
-        envVars: vars,
+        vars: effectiveVars,
         label: 'GRPC',
-        url: grpcUrl,
-        headers: buildMetadata(yaml, (value) => substitute(value, grpcVars)),
+        target: grpcTarget,
+        timeoutMs: resolveTimeout(yaml.settings?.timeout).timeoutMs,
       });
+      const { timeoutMs, warning } = resolveTimeout(yaml.settings?.timeout, pre.timeout);
       const grpcWarnings = warning ? [warning, ...pre.warnings] : pre.warnings;
       if (pre.error) {
-        return transportScriptFailed('GRPC', pre.urlOverride ?? grpcUrl, pre.error, grpcWarnings);
+        return transportScriptFailed('GRPC', pre.request.url, pre.error, grpcWarnings);
       }
       const outcome = await executeGrpcRequest({
         request: yaml,
@@ -431,46 +361,36 @@ async function executeSingleRequest(
         timeoutMs,
         oauth2Token: grpcOauth.token,
         urlOverride: pre.urlOverride,
-        metadataOverrides: pre.headerOverrides,
+        metadataChanges: pre.headerChanges,
       });
       return verifyTransport({
+        ...surroundings,
         outcome,
-        yaml,
-        rootChain,
         scriptRunner,
-        variableStore,
-        // Unprepared, not pre.vars: preparing twice would expand captured text.
-        baseVars: grpcBase,
-        envVars: vars,
+        request: { ...pre.request, timeout: timeoutMs },
         extraWarnings: grpcWarnings,
       });
     }
 
     if (yaml.websocket) {
-      const wsBase = scopeVariables(vars, yaml, rootChain, row);
-      const wsVars = variableStore
-        ? variableStore.merge(wsBase)
-        : prepareVariables(wsBase, new Map());
-      const wsOauth = await resolveOAuth2(yaml, rootChain, wsVars, tokenCache);
-      const wsUrl = substitute(yaml.websocket.url ?? '', wsVars);
+      const wsOauth = await resolveOAuth2(yaml, rootChain, effectiveVars, tokenCache);
+      const wsTarget = (values: Map<string, string>) => ({
+        url: substitute(yaml.websocket?.url ?? '', values),
+        // No auth headers: they are applied inside the transport, after the script.
+        headers: handshakeHeaders(yaml, (value) => substitute(value, values)),
+      });
       if (wsOauth.error) {
-        return oauth2Refused(wsOauth.error, 'WS', wsUrl);
+        return oauth2Refused(wsOauth.error, 'WS', wsTarget(effectiveVars).url);
       }
       const pre = await runTransportPreRequest({
-        yaml,
-        rootChain,
+        ...surroundings,
         scriptRunner,
-        variableStore,
-        baseVars: wsBase,
-        vars: wsVars,
-        envVars: vars,
+        vars: effectiveVars,
         label: 'WS',
-        url: wsUrl,
-        // No auth headers: they are applied inside the transport, after this.
-        headers: handshakeHeaders(yaml, (value) => substitute(value, wsVars), {}),
+        target: wsTarget,
       });
       if (pre.error) {
-        return transportScriptFailed('WS', pre.urlOverride ?? wsUrl, pre.error, pre.warnings);
+        return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings);
       }
       const outcome = await executeWebsocketRequest({
         request: yaml,
@@ -479,16 +399,13 @@ async function executeSingleRequest(
         oauth2Token: wsOauth.token,
         options: websocketOptions,
         urlOverride: pre.urlOverride,
-        headerOverrides: pre.headerOverrides,
+        headerChanges: pre.headerChanges,
       });
       return verifyTransport({
+        ...surroundings,
         outcome,
-        yaml,
-        rootChain,
         scriptRunner,
-        variableStore,
-        baseVars: wsBase,
-        envVars: vars,
+        request: pre.request,
         extraWarnings: pre.warnings,
       });
     }
@@ -506,18 +423,6 @@ async function executeSingleRequest(
     };
   }
 
-  // Every authored layer, below the runtime store: a request var overrides the
-  // environment, and anything bru.setVar wrote still overrides the request var.
-  const baseVars = scopeVariables(vars, yaml, rootChain, row);
-
-  // Merge env + request vars with runtime vars (runtime takes precedence)
-  // Not baseVars as it stands when there is no store: authored values still have
-  // to be expanded against each other, which is what prepareVariables does with
-  // an empty runtime tier.
-  const effectiveVars = variableStore
-    ? variableStore.merge(baseVars)
-    : prepareVariables(baseVars, new Map());
-
   // Before the request is built, because the token becomes one of its headers.
   // Its own fetch, not the pinned dispatcher below: the token endpoint is a
   // different host and gets its own SSRF check inside.
@@ -526,106 +431,18 @@ async function executeSingleRequest(
     return oauth2Refused(oauth.error, yaml.http.method, substitute(yaml.http.url ?? '', effectiveVars));
   }
 
-  // eslint-disable-next-line prefer-const -- url is reassigned by pre-request script mutations below
   const built = await buildFetchOptions(yaml, effectiveVars, collectionRoot, rootChain, oauth.token);
-  let url = built.url;
-  let options = built.options;
-  // Reassignable: a pre-request script that sets a variable triggers a
-  // re-substitution below, which re-derives auth warnings and the
-  // applied auth-header names from the merged vars so they stay consistent.
-  let authWarnings = built.warnings;
-  let authHeaderNames = built.authHeaderNames ?? [];
-  let authQueryNames = built.authQueryNames ?? [];
+  const {
+    error: preScriptError, timeout: scriptedTimeout, maxRedirects: scriptedRedirects, ...sent
+  } = await runHttpPreRequest({
+    ...surroundings, scriptRunner, built, prepared: effectiveVars, collectionRoot, oauth2Token: oauth.token,
+  });
+  let { url } = sent;
+  const { options, prepared, warnings: authWarnings, authQueryNames = [] } = sent;
+  // Reassignable: answering a digest challenge adds the name it was sent under.
+  let authHeaderNames = sent.authHeaderNames ?? [];
   const name = yaml.info.name;
-  const method = yaml.http.method;
-
-  // Run pre-request scripts (before fetch, may mutate url/headers/body)
-  const preScript = mergePreRequest(rootChain?.scripts ?? [], ownPreRequestScript(yaml));
-  let preScriptError: string | undefined;
-  if (preScript) {
-    const mockReqData: MockRequestData = {
-      url,
-      method: options.method as string,
-      headers: { ...(options.headers as Record<string, string>) },
-      body: options.body ?? null,
-    };
-    const preResult = await scriptRunner.runPreRequestScript(preScript, mockReqData, {
-      timeout: scriptTimeoutMs(yaml.settings),
-      // Seed the merged env/collection/runtime vars so the script can read them
-      // via bru.getVar. effectiveVars is the same set fed to
-      // buildFetchOptions, so getVar and {{placeholder}} substitution see one
-      // consistent view. Object.fromEntries defines every entry as an OWN data
-      // property (so a variable literally named "__proto__" is a plain key, not
-      // a prototype write); the sandbox seeder then skips that key.
-      variables: Object.fromEntries(effectiveVars),
-      // `vars` as it arrived is the environment layer exactly: the environment
-      // file plus this group's overrides, before `vars:pre-request` and before
-      // the runtime store are merged in above. That is what bru.getEnvVar must
-      // answer from, and why it is a separate seed rather than a second name for
-      // the merged set.
-      envVariables: environmentForScripts(vars, effectiveVars),
-    });
-
-    // Feed variables the script set into the store FIRST, so they are visible
-    // both to later requests and — via the re-substitution below — to THIS
-    // request's own {{placeholders}}.
-    if (variableStore) {
-      for (const [k, v] of Object.entries(preResult.variables)) {
-        variableStore.set(k, v as string | number | boolean);
-      }
-    }
-
-    // Substitution in buildFetchOptions ran BEFORE this script, so a
-    // `bru.setVar('x', …)` here could not fill this request's own `{{x}}`. When
-    // the script set any variable, re-substitute from the ORIGINAL templates
-    // with the now-merged vars. This is still a SINGLE pass over the original
-    // template (never a second expansion over already-substituted output), so
-    // the template-injection mitigation is unchanged. Re-running the same build
-    // logic re-derives auth application, the redaction input, unresolved-var
-    // warnings, and the cross-origin strip header names consistently from the
-    // new vars, rather than leaving them computed from the stale set.
-    if (variableStore && Object.keys(preResult.variables).length > 0) {
-      // baseVars, not vars: re-substituting from the environment alone would drop
-      // every vars:pre-request entry the moment a pre-request script wrote a
-      // variable, which is exactly when this path runs.
-      //
-      // `oauth.token`, for the same reason: the token was fetched before this
-      // script ran and is not part of any template, so a rebuild that omits it
-      // rebuilds the request as nobody. That failure is silent — the request
-      // still goes out, and against an endpoint permitting anonymous access it
-      // passes, proving only that anonymous access works.
-      const rebuilt = await buildFetchOptions(
-        yaml,
-        variableStore.merge(baseVars),
-        collectionRoot,
-        rootChain,
-        oauth.token,
-      );
-      url = rebuilt.url;
-      options = rebuilt.options;
-      authWarnings = rebuilt.warnings;
-      authHeaderNames = rebuilt.authHeaderNames ?? [];
-      authQueryNames = rebuilt.authQueryNames ?? [];
-    }
-
-    // Apply the script's req.set* mutations LAST so their precedence over
-    // template/variable values is unchanged by the re-substitution above.
-    if (preResult.mutations.url) {
-      url = preResult.mutations.url;
-    }
-    if (preResult.mutations.headers) {
-      Object.assign(options.headers as Record<string, string>, preResult.mutations.headers);
-    }
-    if (preResult.mutations.body !== undefined) {
-      options.body = typeof preResult.mutations.body === 'string'
-        ? preResult.mutations.body
-        : JSON.stringify(preResult.mutations.body);
-    }
-
-    if (preResult.error) {
-      preScriptError = preResult.error;
-    }
-  }
+  const method = options.method as string;
 
   // `settings.encodeUrl` is applied here and nowhere else, matching where Bruno
   // applies it: on the finished URL, after interpolation, after path parameters
@@ -683,7 +500,16 @@ async function executeSingleRequest(
     };
   }
 
-  const { timeoutMs, warning: timeoutWarning } = resolveTimeout(yaml.settings?.timeout);
+  const { timeoutMs, warning: timeoutWarning } = resolveTimeout(yaml.settings?.timeout, scriptedTimeout);
+  const { maxRedirects, warning: redirectWarning } = resolveMaxRedirects(yaml.settings, scriptedRedirects);
+  // Reported whichever way the request ends: a limit the script could not move
+  // matters most when the request ran into it.
+  const sendWarnings = [
+    ...(authWarnings ?? []),
+    ...(timeoutWarning ? [timeoutWarning] : []),
+    ...(redirectWarning ? [redirectWarning] : []),
+  ];
+  const withSendWarnings = sendWarnings.length > 0 ? { warnings: sendWarnings } : {};
   const fetchOpts: RequestInit = { ...options, redirect: 'manual' as RequestRedirect };
 
   // Build a custom dispatcher for TLS/proxy settings and, above all, to pin the
@@ -735,8 +561,6 @@ async function executeSingleRequest(
   // `followRedirects &&` guard on the loop below rather than by a value, so a
   // follow-disabled request still reports its cap honestly instead of zero.
   const followRedirects = yaml.settings?.followRedirects !== false;
-  const configuredMaxRedirects = yaml.settings?.maxRedirects ?? 5;
-  const maxRedirects = configuredMaxRedirects < 0 ? 5 : configuredMaxRedirects;
 
   try {
     // Built inside the try on purpose. AbortSignal.timeout throws synchronously
@@ -767,7 +591,7 @@ async function executeSingleRequest(
     // One retry only — a second 401 is a wrong password, not a new challenge,
     // and looping on it would hammer the endpoint.
     const digestRetry = digestRetryHeader(
-      yaml, rootChain, response, url, String(currentOpts.method ?? 'GET'), effectiveVars,
+      yaml, rootChain, response, url, String(currentOpts.method ?? 'GET'), prepared,
     );
     if (digestRetry) {
       currentOpts = {
@@ -811,6 +635,7 @@ async function executeSingleRequest(
           error:
             `Redirect to ${redactUrl(redirectUrl, authQueryNames)} blocked: ` +
             redirectCheck.reason,
+          ...withSendWarnings,
         };
       }
 
@@ -830,15 +655,15 @@ async function executeSingleRequest(
       // Strip credential headers when the hop crosses origin, so a
       // redirect to another host cannot harvest the caller's Authorization,
       // api-key, or cookies. Once stripped they stay stripped for later hops.
-      if (new URL(redirectUrl).origin !== new URL(currentUrl).origin) {
-        currentOpts = {
-          ...currentOpts,
-          headers: stripCredentialHeaders(
-            currentOpts.headers as Record<string, string>,
-            authHeaderNames,
-          ),
-        };
-      }
+      // A copy either way: a cookie for this hop must not show up in the
+      // request a script reads as `req`, which is the first one.
+      const hopHeaders = currentOpts.headers as Record<string, string>;
+      currentOpts = {
+        ...currentOpts,
+        headers: new URL(redirectUrl).origin !== new URL(currentUrl).origin
+          ? stripCredentialHeaders(hopHeaders, authHeaderNames)
+          : { ...hopHeaders },
+      };
 
       // Pin this hop to the addresses redirectCheck approved for it. The
       // previous hop's dispatcher is pinned to a different host's addresses, so
@@ -891,20 +716,21 @@ async function executeSingleRequest(
         duration_ms: Date.now() - startTime,
         tests: [],
         error: `Too many redirects (max ${maxRedirects})`,
+        ...withSendWarnings,
       };
     }
 
     const durationMs = Date.now() - startTime;
 
-    const wrappedResponse = await wrapFetchResponse(response, durationMs);
+    const wrappedResponse = {
+      ...(await wrapFetchResponse(response, durationMs)),
+      url: currentUrl,
+    };
 
     const verification = await runVerification({
-      yaml,
-      rootChain,
+      ...surroundings,
       scriptRunner,
-      variableStore,
-      baseVars,
-      envVars: vars,
+      request: describeHttpRequest(surroundings, { url, options }, prepared, timeoutMs),
       response: wrappedResponse,
     });
     const tests = verification.tests;
@@ -912,8 +738,7 @@ async function executeSingleRequest(
     const droppedAssertions = verification.droppedAssertions;
 
     const combinedWarnings = [
-      ...(authWarnings ?? []),
-      ...(timeoutWarning ? [timeoutWarning] : []),
+      ...sendWarnings,
       ...(shadowedCookies.size > 0 ? [shadowedCookieWarning([...shadowedCookies])] : []),
       ...(scriptWarnings ?? []),
     ];
@@ -951,8 +776,13 @@ async function executeSingleRequest(
       status: 0,
       duration_ms: durationMs,
       tests: [],
-      error: describeNetworkError(error, { url: shownUrl, timeoutMs, elapsedMs: durationMs }),
-      ...(authWarnings?.length ? { warnings: authWarnings } : {}),
+      error: describeNetworkError(error, {
+        url: shownUrl,
+        timeoutMs,
+        elapsedMs: durationMs,
+        scripted: scriptedTimeout !== undefined && !timeoutWarning,
+      }),
+      ...withSendWarnings,
     };
   } finally {
     // The response body is fully materialised by wrapFetchResponse above, so
@@ -1020,14 +850,14 @@ export class RequestExecutor {
       store: VariableStore,
       jar: ReturnType<typeof createRunCookieJar> | undefined,
       tokenCache: TokenCache,
-      row?: DataRow,
+      group?: ResolvedGroup,
     ): Promise<RequestExecutionResult> => {
       const release = await slots.acquire();
       try {
         return applyHeaderCapture(
           await executeSingleRequest(
             req.yaml, vars, scriptRunner, store, bodyCapture, collectionPath,
-            jar, await rootLoader.forRequest(req.filePath), tokenCache, options?.websocket, row,
+            jar, await rootLoader.forRequest(req.filePath), tokenCache, options?.websocket, group,
           ),
           headerCapture,
         );
@@ -1145,7 +975,7 @@ export class RequestExecutor {
           return located(skippedRequestResult(req));
         }
         try {
-          const result = located(await runOne(req, vars, store, jar, tokenCache, group.row));
+          const result = located(await runOne(req, vars, store, jar, tokenCache, group));
           recordBail(result, group.index);
           return result;
         } catch (reason) {

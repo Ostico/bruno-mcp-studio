@@ -141,9 +141,10 @@ function decoderForContentType(contentType: string | null): TextDecoder {
 export async function readBodyCapped(
   response: Response,
   maxBytes: number = MAX_RESPONSE_BYTES,
-): Promise<{ text: string; truncated: boolean }> {
+): Promise<{ text: string; truncated: boolean; size: number }> {
   if (!response.body || typeof response.body.getReader !== 'function') {
-    return { text: await response.text(), truncated: false };
+    const text = await response.text();
+    return { text, truncated: false, size: Buffer.byteLength(text) };
   }
 
   const reader = response.body.getReader();
@@ -163,6 +164,7 @@ export async function readBodyCapped(
         if (take > 0) {
           text += decoder.decode(value.subarray(0, take), { stream: true });
         }
+        total = maxBytes;
         truncated = true;
         break;
       }
@@ -176,7 +178,7 @@ export async function readBodyCapped(
   }
 
   text += decoder.decode(); // flush any pending multibyte state
-  return { text, truncated };
+  return { text, truncated, size: total };
 }
 
 export async function wrapFetchResponse(
@@ -205,7 +207,7 @@ export async function wrapFetchResponse(
   // and for the reported headers to use in preference.
   if (setCookies.length > 0) headers['set-cookie'] = setCookies.join(', ');
 
-  const { text: rawText, truncated } = await readBodyCapped(response, maxBytes);
+  const { text: rawText, truncated, size } = await readBodyCapped(response, maxBytes);
   if (truncated) {
     console.warn(
       `[bruno-mcp] response body exceeded ${maxBytes} bytes and was truncated to protect the server`,
@@ -229,6 +231,7 @@ export async function wrapFetchResponse(
     body,
     responseTime: durationMs,
     rawBody: rawText,
+    bodySize: size,
     ...(setCookies.length > 0 ? { setCookies } : {}),
   };
 }

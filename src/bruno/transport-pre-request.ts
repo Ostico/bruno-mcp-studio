@@ -17,61 +17,47 @@
  *   the store afterwards so the value reaches this request's own
  *   `{{placeholders}}` — the same re-substitution the HTTP path performs.
  * - `req.setUrl` replaces the transport's target.
- * - `req.setHeader` writes the transport's own header surface: a WebSocket's
+ * - `req.setTimeout` is a gRPC call's deadline. A WebSocket session is bounded by
+ *   the run instead, so there it is reported as not applied.
+ * - `req.setHeader` and its siblings write the transport's own header surface: a WebSocket's
  *   handshake headers, or a gRPC call's metadata. Metadata is not a second-class
  *   analogue here — `grpc-transport` already merges auth-produced HTTP headers
  *   into the metadata it sends, and grpc-js puts metadata on the wire as HTTP/2
  *   headers.
- * - `req.setBody` is NOT honoured, and says so in a warning. Neither transport
+ * - `req.setMethod` and `req.setMaxRedirects` have nothing to act on, and say so
+ *   in a warning.
+ * - `req.setBody` is NOT honoured either, with a warning too. Neither transport
  *   sends "a body": a WebSocket session sends a list of messages and a unary
  *   gRPC call sends one typed message, so there is no single value a body could
  *   replace. Guessing one would send bytes the file never authored.
  */
-import type { MockRequestData, YamlRequest } from './types.js';
-import type { RootChain } from './collection-roots.js';
+import type { HeaderChanges, MockRequestData } from './types.js';
 import type { ScriptRunner } from './sandbox-host.js';
-import type { VariableStore } from './variable-store.js';
 import { mergePreRequest, ownPreRequestScript } from './script-merge.js';
-import { environmentForScripts } from './request-vars.js';
-import type { VariableScope } from './variable-scope.js';
-import { scriptTimeoutMs } from './script-timeout.js';
+import { describeRequest, scriptOptions, type ScriptSurroundings } from './script-scope.js';
+import { transportHeaders } from './header-changes.js';
 
 /** How the transport is named in results, and what `req.getMethod()` reports. */
 export type TransportLabel = 'GRPC' | 'WS';
 
-export interface TransportPreRequestInput {
-  yaml: YamlRequest;
-  rootChain?: RootChain;
+export interface TransportPreRequestInput extends ScriptSurroundings {
   scriptRunner: ScriptRunner;
-  variableStore?: VariableStore;
-  /**
-   * The authored variables — environment plus `vars:pre-request` — before the
-   * runtime store is merged over them. Re-deriving from these rather than from
-   * the environment alone is what keeps a `vars:pre-request` entry from being
-   * dropped the moment a script writes a variable, which is exactly when the
-   * re-derivation runs.
-   */
-  baseVars: VariableScope;
   /** The effective variables the transport substitutes with. */
   vars: Map<string, string>;
-  /**
-   * The environment layer alone, read by `bru.getEnvVar`. Narrower than
-   * `baseVars`, which already has `vars:pre-request` folded in, and narrower
-   * again than `vars`.
-   */
-  envVars: Map<string, string>;
   label: TransportLabel;
-  /** The target, already substituted, as the script should see it. */
-  url: string;
   /**
-   * The transport's own header surface, already substituted: a WebSocket's
-   * authored handshake headers, or a gRPC call's metadata.
+   * The URL and the transport's own header surface, substituted with the given
+   * values: a WebSocket's authored handshake headers, or a gRPC call's metadata.
+   * Asked twice when a script writes a variable: what the script reads, and what
+   * is sent.
    *
    * Credentials the transport computes for itself are absent: auth is applied
    * inside the transport, after this phase, so a script reads what the file
    * authored rather than what will finally be sent.
    */
-  headers: Record<string, string>;
+  target: (values: Map<string, string>) => { url: string; headers: Record<string, string> };
+  /** A gRPC call's deadline in milliseconds. A WebSocket session has none of its own. */
+  timeoutMs?: number;
 }
 
 export interface TransportPreRequestResult {
@@ -79,8 +65,12 @@ export interface TransportPreRequestResult {
   vars: Map<string, string>;
   /** From `req.setUrl`. Absent when the script did not call it. */
   urlOverride?: string;
-  /** From `req.setHeader`, applied over the transport's own header surface. */
-  headerOverrides?: Record<string, string>;
+  /** Applied over the transport's own header surface. */
+  headerChanges?: HeaderChanges;
+  /** From `req.setTimeout`, on a gRPC request. */
+  timeout?: number;
+  /** The request with the script's changes, for the scripts after it to read as `req`. */
+  request: MockRequestData;
   warnings: string[];
   /** The script threw. The caller must not enter the transport. */
   error?: string;
@@ -95,68 +85,77 @@ export interface TransportPreRequestResult {
 export async function runTransportPreRequest(
   input: TransportPreRequestInput,
 ): Promise<TransportPreRequestResult> {
-  const {
-    yaml, rootChain, scriptRunner, variableStore, baseVars, vars, envVars, label, url, headers,
-  } = input;
+  const { yaml, rootChain, scriptRunner, variableStore, baseVars, vars, label } = input;
+
+  const describe = (values: Map<string, string>): MockRequestData => ({
+    ...describeRequest(yaml, rootChain, values),
+    ...input.target(values),
+    method: label,
+    // Not the message list: `req.getBody()` is a single value, and handing it one
+    // of several messages would make a script that read it and wrote it back
+    // silently drop the rest.
+    body: null,
+    timeout: input.timeoutMs,
+  });
+  const request = describe(vars);
 
   const preScript = mergePreRequest(rootChain?.scripts ?? [], ownPreRequestScript(yaml));
   // Said here because both transports pass through, script or not: neither
   // reads the root chain's own notes, so a root that was skipped went unreported.
   const warnings = [...(rootChain?.unapplied ?? [])];
-  if (!preScript) return { vars, warnings };
+  if (!preScript) return { vars, warnings, request };
 
-  const mockReqData: MockRequestData = {
-    url,
-    method: label,
-    headers: { ...headers },
-    // Not the message list: `req.getBody()` is a single value, and handing it one
-    // of several messages would make a script that read it and wrote it back
-    // silently drop the rest.
-    body: null,
-  };
+  const { variables, mutations, error } = await scriptRunner.runPreRequestScript(
+    preScript,
+    request,
+    scriptOptions(input, vars),
+  );
 
-  const result = await scriptRunner.runPreRequestScript(preScript, mockReqData, {
-    timeout: scriptTimeoutMs(yaml.settings),
-    // The same set the transport substitutes with, so `bru.getVar` and
-    // `{{placeholder}}` see one consistent view. Object.fromEntries defines every
-    // entry as an own data property, so a variable named `__proto__` is a plain
-    // key rather than a prototype write.
-    variables: Object.fromEntries(vars),
-    // The environment layer on its own, which is what `bru.getEnvVar` answers
-    // from. A transport request's script gets it for the same reason an HTTP
-    // one does: the question "was this configured" is asked in a negative
-    // control more often than anywhere else.
-    envVariables: environmentForScripts(envVars, vars),
-  });
-
-  // Into the store first, so the value is visible both to later requests and —
-  // via the re-derivation below — to this request's own placeholders.
+  // Into the store first, so the value is visible both to later requests and,
+  // via the re-derivation below, to this request's own placeholders.
   if (variableStore) {
-    for (const [name, value] of Object.entries(result.variables)) {
-      variableStore.set(name, value as string | number | boolean);
+    for (const [name, value] of Object.entries(variables)) {
+      variableStore.set(name, value as string | number | boolean | null);
     }
   }
 
   // Substitution happens inside the transport, after this returns, so handing
   // back the merged set is the whole of the re-substitution: there is no built
   // request to rebuild.
-  const executionVars = variableStore && Object.keys(result.variables).length > 0
+  const executionVars = variableStore && Object.keys(variables).length > 0
     ? variableStore.merge(baseVars)
     : vars;
 
-  if (result.mutations.body !== undefined) {
+  // Described again with the values it is sent with, the script's own included.
+  const sent = describe(executionVars);
+  const { url: urlOverride, method, body, timeout, maxRedirects, ...headerChanges } = mutations;
+  if (body !== undefined) {
     warnings.push(
       `A pre-request script called req.setBody() on a ${label} request, which sends no single `
         + 'body: a WebSocket session sends a list of messages and a unary gRPC call sends one '
         + 'typed message. The value was not applied — edit the request\'s messages instead.',
     );
   }
+  const unused = [
+    ...(method !== undefined ? ['req.setMethod()'] : []),
+    ...(maxRedirects !== undefined ? ['req.setMaxRedirects()'] : []),
+    ...(timeout !== undefined && label === 'WS' ? ['req.setTimeout()'] : []),
+  ];
+  if (unused.length > 0) {
+    warnings.push(`A pre-request script called ${unused.join(', ')}, which a ${label} request has no use for`);
+  }
 
   return {
     vars: executionVars,
-    ...(result.mutations.url !== undefined ? { urlOverride: result.mutations.url } : {}),
-    ...(result.mutations.headers !== undefined ? { headerOverrides: result.mutations.headers } : {}),
+    ...(urlOverride !== undefined ? { urlOverride } : {}),
+    headerChanges,
+    ...(label === 'GRPC' ? { timeout } : {}),
+    request: {
+      ...sent,
+      url: urlOverride ?? sent.url,
+      headers: transportHeaders(sent.headers, {}, headerChanges),
+    },
     warnings,
-    ...(result.error !== undefined ? { error: result.error } : {}),
+    ...(error !== undefined ? { error } : {}),
   };
 }

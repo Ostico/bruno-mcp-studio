@@ -17,7 +17,8 @@
  */
 import { createHash, randomBytes } from 'node:crypto';
 import { substitute } from './env-loader.js';
-import type { YamlRequest, YamlAuth } from './types.js';
+import { effectiveAuth } from './effective-auth.js';
+import type { YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
 
 export interface DigestCredentials {
@@ -52,11 +53,8 @@ export function digestRetryHeader(
   // Digest is answered by re-sending an http request, so a kind with no http
   // block cannot participate — and it never reaches here, because only the http
   // path produces a 401 to answer.
-  const declared = yaml.http?.auth;
-  const mode = typeof declared === 'string' ? declared : declared?.type;
-  const effective: YamlAuth | undefined =
-    mode === 'inherit' ? rootChain?.auth : (declared as YamlAuth | undefined);
-  if (!effective || typeof effective !== 'object' || effective.type !== 'digest') {
+  const effective = effectiveAuth(yaml, rootChain);
+  if (effective?.type !== 'digest') {
     return null;
   }
 
