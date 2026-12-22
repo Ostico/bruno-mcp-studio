@@ -41,6 +41,9 @@ miss part of a statement that spans several lines. To skip it, add the label
 22.18 or later and takes minutes, because it first runs every test that reaches the changed
 files.
 
+The mutation score in the README covers the whole project. It moves only when a maintainer starts
+the workflow "Mutation testing, whole project" on `main`, which takes hours.
+
 Two things worth knowing before you trust a local run:
 
 - **Check the suite count, not just the failure count.** A broken build drops whole suites

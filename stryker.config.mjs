@@ -26,5 +26,6 @@ export default {
   // Left out of the copy Stryker works on. The entry point is there because the jest
   // runtime cannot load it, which is why coverage leaves it out too.
   ignorePatterns: ['.*', '/dist', '/coverage', '/reports', '/docs/superpowers', '/src/index.ts'],
-  thresholds: { high: 80, low: 60, break: 50 },
+  // The run of the whole project publishes its score and fails for none.
+  thresholds: { high: 80, low: 60, break: process.env.MUTATION_NO_BREAK ? null : 50 },
 };
