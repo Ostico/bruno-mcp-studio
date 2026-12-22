@@ -75,10 +75,11 @@ interface SandboxJob {
   kind: 'pre-request' | 'test';
   script: string;
   timeout: number;              // already resolved; the worker applies no default
-  request?: MockRequestData;    // present when kind === 'pre-request'
+  request?: MockRequestData;    // the request to be sent, or the one that was; what `req` reads
   response?: MockResponseData;  // present when kind === 'test'
   variables?: Record<string, unknown>;   // env/collection vars the script may read
   envVariables?: Record<string, unknown>; // the environment layer alone; bru.getEnvVar
+  scope?: ScriptScope;                   // each variable layer by itself, and where the script runs
   assertions?: SandboxAssertion[];       // declared assert entries; kind === 'test'
   postResponseVars?: SandboxAssertion[]; // declared vars:post-response; kind === 'test'
 }
@@ -93,7 +94,17 @@ is what keeps the two accessors independent, and it is why there is no
 `setEnvVar` to send in the other direction — nothing here writes an environment
 file.
 
-`variables` and `assertions` are plain JSON-serialisable data in both directions:
+`scope` answers the accessors that ask about one layer: `getCollectionVar`,
+`getFolderVar`, `getRequestVar`, `getProcessEnv` (the collection's `.env` file, never
+this process's environment), and `hasVar`/`deleteVar`, which need to know what
+scripts set (`runtime`) and which authored values that covers (`hidden`). It also
+carries the environment's and the collection's names and the collection's path. A
+deleted variable comes back in the result's `variables` as `null`.
+
+On a test job `request` is read-only in effect: a setter changes what the script
+sees, and nothing is sent back.
+
+`variables`, `scope` and `assertions` are plain JSON-serialisable data in both directions:
 the worker treats `variables` as values to seed into the sandbox's read store,
 never as anything to execute, and `assertions` carry a left-hand expression plus
 raw operand text. A `script` may be empty when `assertions` is not — a request

@@ -24,9 +24,9 @@ export const inlineScriptsSchema = z.object({
     '.to.be.above/.below/.at.least/.at.most (aliases .gt/.lt/.gte/.lte/.greaterThan/.lessThan), ' +
     '.to.be.within(min, max), .to.be.oneOf([...]), .to.match(/re/), .to.startWith/.endWith, ' +
     '.to.be.true/.false/.null/.undefined/.empty/.json, and .to.not.* negations. VARIABLES: ' +
-    'bru.getVar(name) resolves environment and collection variables as well as anything a script set. ' +
-    'bru.getEnvVar(name) reads the environment layer only, so a runtime variable of the same name does not ' +
-    'shadow it. There is no setEnvVar — nothing here writes an environment file. RETURN TYPE: ' +
+    'bru.getVar(name) reads every layer; bru.getEnvVar/getCollectionVar/getFolderVar/getRequestVar(name) ' +
+    'read one each. bru.deleteVar(name) drops what a script set. There is no setEnvVar. REQUEST: req has ' +
+    'Bruno\'s getters in every script, and setters like setMethod/deleteHeader. RETURN TYPE: ' +
     'res.getBody() returns the response already parsed when the Content-Type is application/json or a ' +
     '+json type (raw text otherwise). Access fields directly — res.getBody().field — and do NOT ' +
     'JSON.parse() it, which throws SyntaxError: "[object Object]" is not valid JSON.',

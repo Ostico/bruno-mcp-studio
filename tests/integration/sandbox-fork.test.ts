@@ -149,4 +149,29 @@ describe('sandbox fork (real child)', () => {
 
     expect(out.results).toEqual([{ description: 'passes', status: 'pass' }]);
   });
+
+  it('carries the scope and the request to the child, and header removals back', async () => {
+    const runner = createForkingScriptRunner(workerPath);
+    const request = { url: 'https://example.test/a', method: 'GET', headers: { 'X-Own': '1' }, body: null, name: 'Forked' };
+    const scope = {
+      runtime: { token: 'scripted' }, hidden: { token: 'authored' }, collection: { base: 'c' },
+      folder: {}, request: {}, processEnv: {}, environmentName: 'Staging',
+    };
+    const options = { timeout: 3000, variables: { token: 'scripted' }, scope };
+
+    const before = await runner.runPreRequestScript(
+      'bru.deleteVar("token"); bru.setVar("out", [bru.getVar("token"), bru.getEnvName(), bru.getCollectionVar("base")].join()); req.deleteHeader("x-own");',
+      request,
+      options,
+    );
+    expect(before.variables).toEqual({ token: null, out: 'authored,Staging,c' });
+    expect(before.mutations).toEqual({ deletedHeaders: ['x-own'] });
+
+    const after = await runner.runScript(
+      'test("req", function () { expect(JSON.stringify([req.getName(), bru.getEnvName()])).to.equal(JSON.stringify(["Forked", "Staging"])); });',
+      { status: 200, statusText: 'OK', headers: {}, body: {}, responseTime: 3 },
+      { ...options, request },
+    );
+    expect(after.results).toEqual([{ description: 'req', status: 'pass' }]);
+  });
 });

@@ -233,3 +233,34 @@ auth:bearer {
     expect(sent(handshake, 'authorization')).toEqual(['Bearer shhh']);
   });
 });
+
+describe('header changes a pre-request script makes', () => {
+  const script = (code: string) => `script:pre-request {\n  ${code}\n}\n`;
+  const bearer = (code: string) => ({ auth: 'bearer', authBlock: `auth:bearer {\n  token: t\n}\n\n${script(code)}` });
+
+  it('removes a header, and writes one value for a name in another case', async () => {
+    const { handshake, error } = await handshakeFor('  X-Trace: abc\n  X-Drop: 1', {
+      authBlock: script('req.deleteHeader("x-drop"); req.setHeader("x-trace", "new");'),
+    });
+    expect(error).toBeUndefined();
+    expect(sent(handshake, 'x-drop')).toEqual([]);
+    expect(sent(handshake, 'x-trace')).toEqual(['new']);
+  });
+
+  it('replaces the authored set and keeps the credential the script was not shown', async () => {
+    const { handshake } = await handshakeFor('  X-Trace: abc', bearer('req.setHeaders({ "X-New": "1" });'));
+    expect(sent(handshake, 'x-trace')).toEqual([]);
+    expect(sent(handshake, 'x-new')).toEqual(['1']);
+    expect(sent(handshake, 'authorization')).toEqual(['Bearer t']);
+  });
+
+  it.each([
+    'req.deleteHeader("authorization");',
+    'req.deleteHeader("authorization"); req.setHeaders({ "X-New": "1" });',
+    'req.setHeaders({ "X-New": "1" }); req.deleteHeader("authorization");',
+  ])('removes the credential when the script names it: %s', async (code) => {
+    const { handshake } = await handshakeFor('  X-Trace: abc', bearer(code));
+    expect(handshake.length).toBeGreaterThan(0);
+    expect(sent(handshake, 'authorization')).toEqual([]);
+  });
+});

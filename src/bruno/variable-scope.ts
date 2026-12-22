@@ -40,6 +40,13 @@ function pathKeys(path: string): string[] {
 export class VariableScope extends Map<string, string> {
   private readonly nested = new Map<string, unknown>();
 
+  /** What each file layer declared, also where a stronger layer covers it. */
+  readonly layers = {
+    collection: new Map<string, string>(),
+    folder: new Map<string, string>(),
+    request: new Map<string, string>(),
+  };
+
   /** `expand` resolves the placeholders inside a nested value once it is read. */
   constructor(private readonly expand: (text: string) => string = (text) => text) {
     super();

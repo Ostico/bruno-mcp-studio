@@ -258,13 +258,11 @@ function toSerializableBody(body: unknown): unknown {
 
 /**
  * Return a copy of the job whose request body is safe to send over IPC (see
- * toSerializableBody). Only the pre-request job carries a request body; the
- * test job carries a response and is returned untouched, as is any pre-request
- * job whose body already serializes losslessly (returned by identity so callers
- * can cheaply detect the no-op).
+ * toSerializableBody). A job with no request, or whose body already serializes
+ * losslessly, is returned by identity so callers can cheaply detect the no-op.
  */
 export function toSendableJob(job: SandboxJob): SandboxJob {
-  if (job.kind !== 'pre-request' || !job.request) return job;
+  if (!job.request) return job;
   const safe = toSerializableBody(job.request.body);
   if (safe === job.request.body) return job;
   return { ...job, request: { ...job.request, body: safe } };
@@ -470,6 +468,7 @@ export function createForkingScriptRunner(
           timeout: options?.timeout ?? DEFAULT_TIMEOUT,
           variables: options?.variables,
           envVariables: options?.envVariables,
+          scope: options?.scope,
         },
         { workerPath },
       );
@@ -494,10 +493,12 @@ export function createForkingScriptRunner(
         {
           kind: 'test',
           script,
+          request: options?.request,
           response,
           timeout: options?.timeout ?? DEFAULT_TIMEOUT,
           variables: options?.variables,
           envVariables: options?.envVariables,
+          scope: options?.scope,
           assertions,
           postResponseVars,
         },

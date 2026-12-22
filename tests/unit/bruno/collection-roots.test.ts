@@ -91,6 +91,8 @@ describe('createRootLoader', () => {
       dotEnv: {},
       scripts: [],
       scriptFlow: 'sandwich',
+      collectionPath: '/c',
+      collectionName: undefined,
     });
   });
 

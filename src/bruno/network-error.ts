@@ -21,6 +21,8 @@ export interface NetworkErrorContext {
   timeoutMs: number;
   /** Wall-clock ms actually spent before the failure surfaced. */
   elapsedMs: number;
+  /** The limit came from `req.setTimeout` in a script, not from the settings. */
+  scripted?: boolean;
 }
 
 interface ErrorLike {
@@ -130,7 +132,7 @@ export function describeNetworkError(error: unknown, ctx: NetworkErrorContext): 
   if (isTimeout(error)) {
     const limit =
       timeoutMs > 0
-        ? `The limit is settings.timeout = ${timeoutMs}ms; raise it for slow endpoints, or set it to 0 to remove the limit.`
+        ? `The limit is ${ctx.scripted ? 'the one set by req.setTimeout()' : 'settings.timeout'} = ${timeoutMs}ms; raise it for slow endpoints, or set it to 0 to remove the limit.`
         : 'No limit was configured via settings.timeout, so this abort came from elsewhere.';
 
     // Elapsed well past the configured limit is worth reporting rather than

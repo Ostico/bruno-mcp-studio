@@ -41,6 +41,7 @@ export class TestRunner {
       timeout,
       options?.variables,
       options?.envVariables,
+      options?.scope,
     );
   }
 
@@ -58,6 +59,8 @@ export class TestRunner {
       options?.assertions,
       options?.postResponseVars,
       options?.envVariables,
+      options?.scope,
+      options?.request,
     );
   }
 }

@@ -205,7 +205,7 @@ describe('the environment layer reaching a script', () => {
     });
 
     expect(mockedWs).toHaveBeenCalledTimes(1);
-    const overrides = mockedWs.mock.calls[0][0].headerOverrides as Record<string, string>;
+    const overrides = mockedWs.mock.calls[0][0].headerChanges.headers as Record<string, string>;
     expect(overrides['X-Env']).toBe('env-token');
     expect(overrides['X-Any']).toBe('runtime-token');
     expect(overrides['X-Declared']).toBe('true');

@@ -1015,6 +1015,10 @@ export interface MockResponseData {
   responseTime: number;
   /** Raw response text before any JSON parsing (consumed once from the stream). */
   rawBody?: string;
+  /** Bytes the body took, before it was decoded to text. */
+  bodySize?: number;
+  /** The URL that answered. */
+  url?: string;
   /**
    * A session's outcome, for a transport whose result is not a status and a
    * body. Present only for a WebSocket session that opened; absent on an HTTP
@@ -1085,6 +1089,10 @@ export interface TestRunnerOptions {
    * the environment as well is a deliberate widening a caller relies on.
    */
   envVariables?: Record<string, unknown>;
+  /** What the other `bru` accessors answer from. */
+  scope?: ScriptScope;
+  /** The request that was sent, which a post-response script reads as `req`. */
+  request?: MockRequestData;
   /**
    * Declared assertions to evaluate alongside the script. Already filtered to
    * the enabled ones.
@@ -1118,12 +1126,48 @@ export interface MockRequestData {
   method: string;
   headers: Record<string, string>;
   body: unknown;
+  name?: string;
+  tags?: string[];
+  /** The scheme in effect, after `inherit` is resolved. Absent when there is none. */
+  authMode?: string;
+  pathParams?: { name: string; value: string; type: 'path' }[];
+  /** The deadline in milliseconds; 0 is none. */
+  timeout?: number;
 }
 
-export interface RequestMutations {
-  url?: string;
+/** Changes a script asked for on a set of headers. */
+export interface HeaderChanges {
+  /** `headers` is the whole set, not additions to the request's own. */
+  replaceHeaders?: true;
+  /** Removed before `headers` is applied. */
+  deletedHeaders?: string[];
   headers?: Record<string, string>;
+}
+
+export interface RequestMutations extends HeaderChanges {
+  url?: string;
+  method?: string;
   body?: unknown;
+  timeout?: number;
+  maxRedirects?: number;
+}
+
+/**
+ * What a script can ask through `bru` beyond the merged variables: the layers
+ * they were merged from, one by one, and where the script runs.
+ */
+export interface ScriptScope {
+  /** What earlier scripts of this group set. */
+  runtime: Record<string, string>;
+  /** The authored values those cover, by the same name. */
+  hidden: Record<string, string>;
+  collection: Record<string, string>;
+  folder: Record<string, string>;
+  request: Record<string, string>;
+  processEnv: Record<string, string>;
+  environmentName?: string;
+  collectionName?: string;
+  collectionPath?: string;
 }
 
 export interface PreRequestScriptResult {

@@ -21,6 +21,7 @@
 import { validateUrl, ssrfRemediation } from './url-validator.js';
 import { gateTls, pinnedLookup } from './transport-trust.js';
 import { applyAuth } from './auth-apply.js';
+import { transportHeaders } from './header-changes.js';
 import { substitute } from './env-loader.js';
 import { redactUrl, appendQueryCredential } from './request-redaction.js';
 import {
@@ -41,7 +42,7 @@ import type {
 import type { IncomingMessage } from 'node:http';
 
 import { collectIncomingHeaders, type ResponseHeaders } from './response-headers.js';
-import type { YamlRequest } from './types.js';
+import type { HeaderChanges, YamlRequest } from './types.js';
 
 const WS_SCHEMES = ['ws', 'wss', 'http', 'https'] as const;
 const TLS_SCHEMES = new Set(['wss:', 'https:']);
@@ -148,10 +149,10 @@ export interface WebsocketExecutionInput {
    */
   urlOverride?: string;
   /**
-   * Headers a pre-request script set with `req.setHeader`, applied over the
-   * request's own and over auth's — last writer wins, as on the HTTP path.
+   * What a pre-request script changed on the headers, applied over the request's
+   * own and over auth's: last writer wins, as on the HTTP path.
    */
-  headerOverrides?: Record<string, string>;
+  headerChanges?: HeaderChanges;
 }
 
 /**
@@ -303,24 +304,23 @@ function framesToSend(request: YamlRequest, subst: (value: string) => string): P
 }
 
 /**
- * The handshake headers: the request's own, plus whatever auth placed.
+ * The handshake headers a request authors.
  *
  * Exported so the pre-request phase can seed `req.getHeaders()` from the same
  * implementation that produces what is sent, rather than from a second copy of
- * this loop that could drift from it. That caller passes no auth headers: auth
- * is applied here, after the script has run.
+ * this loop that could drift from it. Auth's are not among them: auth is applied
+ * after the script has run.
  */
 export function handshakeHeaders(
   request: YamlRequest,
   subst: (value: string) => string,
-  authHeaders: Record<string, string>,
 ): Record<string, string> {
   const headers: Record<string, string> = {};
   for (const header of request.websocket?.headers ?? []) {
     if (header.disabled) continue;
     headers[subst(header.name)] = subst(header.value);
   }
-  return { ...headers, ...authHeaders };
+  return headers;
 }
 
 /**
@@ -405,7 +405,7 @@ function handshakeTerms(headers: Record<string, string>, warnings: string[]): Ha
 export async function executeWebsocketRequest(
   input: WebsocketExecutionInput,
 ): Promise<TransportOutcome> {
-  const { request, vars, rootChain, oauth2Token, options = {}, urlOverride, headerOverrides } = input;
+  const { request, vars, rootChain, oauth2Token, options = {}, urlOverride, headerChanges } = input;
   const block = request.websocket;
   const warnings: string[] = [];
   const subst = (value: string) => substitute(value, vars);
@@ -556,7 +556,7 @@ export async function executeWebsocketRequest(
   // The script's headers last, and before the terms are read, so a script that
   // set Sec-WebSocket-Protocol is extracted to the constructor like any other
   // author of that header rather than aborting the handshake as a bare header.
-  const headers = { ...handshakeHeaders(request, subst, authHeaders), ...(headerOverrides ?? {}) };
+  const headers = transportHeaders(handshakeHeaders(request, subst), authHeaders, headerChanges);
   const terms = handshakeTerms(headers, warnings);
   try {
     socket = new WebSocket(dialUrl, terms.protocols, {

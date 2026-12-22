@@ -536,9 +536,9 @@ Run-level fields: `parseErrors` and `parseFailures` name files that could not be
 
 ## Scripts
 
-Scripts run in a V8 context inside a forked process (see [Security](#security)). Both kinds are async functions, so top-level `await` works.
+Scripts run in a V8 context inside a forked process (see [Security](#security)). Both kinds are async functions, so top-level `await` works. The calls below have Bruno's names and work the same in HTTP, gRPC and WebSocket requests unless a note says otherwise.
 
-**Tests and post-response** get `test()`, `expect()`, `res` and `bru`:
+**Tests and post-response** get `test()`, `expect()` and `res`:
 
 | API | Notes |
 |---|---|
@@ -548,13 +548,43 @@ Scripts run in a V8 context inside a forked process (see [Security](#security)).
 | `res.getHeader(name)` `res.getHeaders()` | Header lookup is case-insensitive |
 | `res.getSetCookies()` | Cookies the response set |
 | `res.getBody()` | Already parsed when the media type's subtype is `json` or ends `+json` |
+| `res.setBody(v)` | Replaces the body for the rest of the script and for the assertions after it. The run still reports what the server sent |
 | `res.getResponseTime()` | ms |
+| `res.getUrl()` | The URL that answered, after any redirects. It is the real one, so a failed `expect` on it can print a credential in its query |
+| `res.getSize()` | `{ header, body, total }` in bytes |
 | `res(path, ...fns)` | Bruno's query language over the body: `res("data.pets..name")` descends to every `name`, `[0]` indexes, `[?]` filters or maps with a callback. Also valid as an assertion's left-hand side, where the syntax could not appear bare |
-| `bru.setVar(name, v)` `bru.getVar(name)` | Pass values to later requests as `{{name}}` |
-| `bru.sleep(ms)` | Also `setTimeout`/`setInterval` and their `clear*` |
-| `atob(s)` `btoa(s)` | base64, in both script kinds. Enough to read a JWT payload without a second request |
 
-**Pre-request** scripts get `req` and `bru` instead — there is no response yet. Mutating `req` changes what is sent: `req.getUrl()`, `req.setUrl()`, `req.getMethod()`, `req.getHeader()`, `req.setHeader()`, `req.getHeaders()`, `req.getBody()`, `req.setBody()`.
+**Every script** gets `bru`:
+
+| API | Notes |
+|---|---|
+| `bru.setVar(name, v)` `bru.getVar(name)` | Pass values to later requests as `{{name}}`. `getVar` reads every layer, the strongest first |
+| `bru.hasVar(name)` `bru.getAllVars()` | What scripts have set so far in the group, not what files declare |
+| `bru.deleteVar(name)` `bru.deleteAllVars()` | Drop what scripts have set. An authored variable of the same name is visible again |
+| `bru.getEnvVar(name)` `bru.hasEnvVar(name)` `bru.getAllEnvVars()` | The environment alone, whatever a script has set |
+| `bru.getCollectionVar(name)` `bru.hasCollectionVar(name)` `bru.getAllCollectionVars()` | The collection's own variables alone |
+| `bru.getFolderVar(name)` `bru.getRequestVar(name)` | The folder's, or the request's, alone |
+| `bru.getProcessEnv(name)` | The collection's `.env` file. The environment of the server process is not readable |
+| `bru.getEnvName()` `bru.getCollectionName()` `bru.cwd()` | Where the script runs. `cwd` is the collection's folder |
+| `bru.sleep(ms)` | Also `setTimeout`/`setInterval` and their `clear*` |
+| `atob(s)` `btoa(s)` | base64. Enough to read a JWT payload without a second request |
+
+Environment, collection, folder and request variables are read-only: a script changes run-time variables, never a file. A value built from another, such as `https://{{host}}`, is worked out before the script starts: after `bru.setVar("host", …)` the request gets the new value, while `bru.getVar` in the same script still returns the old one.
+
+**Every script** also reads the request through `req`. In a pre-request script the setters change what is sent; after the response `req` is the request that went out, and a setter changes only what that script sees.
+
+| API | Notes |
+|---|---|
+| `req.getUrl()` `req.getHost()` `req.getPath()` `req.getQueryString()` | With variables filled in |
+| `req.getMethod()` `req.getHeader(name)` `req.getHeaders()` `req.getTimeout()` | `req.getHeader` wants the header's exact case |
+| `req.getBody()` `req.body` | The method gives the text that is sent, or whatever `req.setBody` was given. The property is parsed when the request is JSON |
+| `req.getName()` `req.getTags()` `req.getAuthMode()` `req.getPathParams()` | What the request file declares, inherited auth included |
+| `req.setUrl(url)` `req.setMethod(method)` `req.setBody(body)` | A `GET` or `HEAD` request that still has a body fails, because the HTTP client refuses it |
+| `req.setHeader(name, v)` `req.setHeaders(headers)` | `setHeaders` replaces the whole set |
+| `req.deleteHeader(name)` `req.deleteHeaders(names)` | In any case. A header the HTTP client adds itself, such as `User-Agent`, is still sent |
+| `req.setTimeout(ms)` `req.setMaxRedirects(n)` | A `timeout` or `maxRedirects` in the request's settings wins, with a warning. `timeout: 0` does not count |
+
+On a gRPC request `req.setTimeout` is the call's deadline. `setMethod`, `setMaxRedirects` and, on a WebSocket request, `setTimeout` have nothing to act on there, and the result's `warnings` say so. On both, a generator such as `{{$guid}}` written in the URL or in a header runs again for `req`, so it does not show the value that was sent; set it with `bru.setVar` first if a test needs it.
 
 ### Two things that catch people out
 
@@ -720,7 +750,7 @@ Headers become **metadata**, which is that transport's only header surface — a
 
 What is still refused is what the transport genuinely has no place for — an HTTP method, a body, query parameters, path params, and the other transport's object — by name, leaving the file byte-unchanged. Refusing url, headers and auth as well used to be the behaviour, which meant a WebSocket request's target could not be changed for the life of the file.
 
-**A pre-request script runs on both transports**, and reaches what each of them actually has. `bru.setVar` is honoured and the value reaches that same request's own `{{placeholders}}`, so a script can compute a room name, a topic or a target and then dial it. `req.setUrl` replaces the target. `req.setHeader` writes the transport's own header surface: a WebSocket's handshake headers, or a gRPC call's metadata — which is the same surface, since grpc-js puts metadata on the wire as HTTP/2 headers. A script that throws stops the request before anything is dialled, and the failure is reported as itself. `req.getUrl()` and `req.getHeaders()` read the substituted target and the request's own headers; credentials the transport computes are not among them, because auth is applied after the script. The one thing not honoured is `req.setBody()`, which warns instead: neither transport sends a single body — a WebSocket session sends a list of messages and a unary gRPC call sends one typed message — so there is nothing for one value to replace, and guessing would put bytes on the wire the file never authored.
+**A pre-request script runs on both transports**, and reaches what each of them actually has. `bru.setVar` is honoured and the value reaches that same request's own `{{placeholders}}`, so a script can compute a room name, a topic or a target and then dial it. `req.setUrl` replaces the target. `req.setHeader`, `req.setHeaders` and `req.deleteHeader` write the transport's own header surface: a WebSocket's handshake headers, or a gRPC call's metadata — which is the same surface, since grpc-js puts metadata on the wire as HTTP/2 headers. A script that throws stops the request before anything is dialled, and the failure is reported as itself. `req.getUrl()` and `req.getHeaders()` read the substituted target and the request's own headers; credentials the transport computes are not among them, because auth is applied after the script. So `req.setHeaders` keeps the credential, and `req.deleteHeader("Authorization")` removes it. The one thing not honoured is `req.setBody()`, which warns instead: neither transport sends a single body — a WebSocket session sends a list of messages and a unary gRPC call sends one typed message — so there is nothing for one value to replace, and guessing would put bytes on the wire the file never authored.
 
 Both transports are loaded lazily, and that is enforced rather than asserted: a test records every module the real server resolves and fails if an HTTP-only run names `@grpc/grpc-js` or `ws`. Measured, an HTTP-only run loads `undici` and neither of them.
 
