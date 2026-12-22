@@ -33,6 +33,7 @@ import type { ScriptRunner } from './sandbox-host.js';
 import type { VariableStore } from './variable-store.js';
 import { mergePreRequest, ownPreRequestScript } from './script-merge.js';
 import { environmentForScripts } from './request-vars.js';
+import type { VariableScope } from './variable-scope.js';
 import { scriptTimeoutMs } from './script-timeout.js';
 
 /** How the transport is named in results, and what `req.getMethod()` reports. */
@@ -50,7 +51,7 @@ export interface TransportPreRequestInput {
    * dropped the moment a script writes a variable, which is exactly when the
    * re-derivation runs.
    */
-  baseVars: Map<string, string>;
+  baseVars: VariableScope;
   /** The effective variables the transport substitutes with. */
   vars: Map<string, string>;
   /**

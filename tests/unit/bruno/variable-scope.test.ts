@@ -25,7 +25,7 @@ const ROW: DataRow = {
   m: [[1, 2], [3, 4]],
   tags: ['x'],
   none: {},
-  odd: { 'a.b': 1, 'q"q': 2, 'back\\slash': 3 },
+  odd: { '1.5': 'decimal', '-1': 'negative', 'a.b': 1, 'q"q': 2, 'back\\slash': 3 },
   dotted: { 'b.c': 'one key', b: { c: 'two keys' } },
 };
 
@@ -36,6 +36,7 @@ describe('a path into a data row', () => {
     'a[0].b.1', 'a.0.b[1]', 'm[0].1', 'm.0[1]', 'm[1]', 'tags.length', 'none', 'dotted.b.c',
     'odd["a.b"]', 'odd["q\\"q"]', 'odd["back\\\\slash"]', 'odd["back\\slash"]', '[[', 'user[]',
     'user.missing', 'tags[4]', 'tags[4].x', 'user.gone.x', 'user..name', '.user', 'user.', 'nobody.name',
+    'odd[1.5]', 'odd[-1]', 'user[', 'user]', 'user[name', '[0]', 'user[[name]]',
   ])('{{%s}} becomes what Bruno makes of it, directly and through a variable', (path) => {
     const template = `<{{${path}}}>`;
     const expected = interpolate(template, ROW);
@@ -85,6 +86,25 @@ describe('a path into a data row', () => {
 
     expect(substitute('{{user}} {{user.name}} {{alias}}', vars))
       .toBe('bob {{user.name}} {{user.name}}');
+  });
+
+  it('yields to a variable a script named exactly like the path, through a variable too', () => {
+    const store = new VariableStore();
+    store.set('user.name', 'set by a script');
+    store.set('user.tags[0]', '{{user.on}}');
+    const vars = prepare(ROW, { alias: '{{user.name}} {{user.tags[0]}} {{user.on}}' }, store);
+
+    expect(substitute('{{user.name}}', vars)).toBe('set by a script');
+    expect(substitute('{{alias}}', vars)).toBe('set by a script {{user.on}} false');
+  });
+
+  it('keeps the values it was prepared with when the store changes afterwards', () => {
+    const store = new VariableStore();
+    store.set('token', 'before');
+    const vars = prepare({ user: { auth: 'Bearer {{token}}' } }, {}, store);
+    store.set('token', 'after');
+
+    expect(substitute('{{user.auth}} {{token}}', vars)).toBe('Bearer before before');
   });
 
   it('inserts a value captured at run time as text, never as a template', () => {

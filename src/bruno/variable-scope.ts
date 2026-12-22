@@ -20,15 +20,20 @@ export function asText(value: unknown): string {
   return typeof value === 'object' ? JSON.stringify(value) : String(value);
 }
 
+/** Text with neither a dot nor a closed bracket is one key, however odd: `user[`. */
+const IS_PATH = /\.|\[(?:[^[\]]*|(["'])(?:(?!\1)[^\\]|\\.)*?\1)\]/;
+
 /**
  * The keys a path is made of, split as lodash's `get` does, which is what Bruno
  * looks a placeholder up with: `.key`, `[0]`, `["key"]`, and an empty key where
  * two separators meet.
  */
 function pathKeys(path: string): string[] {
-  const segment = /[^.[\]]+|\[(["'])((?:(?!\1)[^\\]|\\.)*?)\1\]|(?=(?:\.|\[\])(?:\.|\[\]|$))/g;
-  const keys = Array.from(path.matchAll(segment), ([whole, quote, quoted]) =>
-    (quote ? quoted!.replace(/\\(\\)?/g, '$1') : whole));
+  if (!IS_PATH.test(path)) return [path];
+  const segment =
+    /[^.[\]]+|\[(?:(-?\d+(?:\.\d+)?)|(["'])((?:(?!\2)[^\\]|\\.)*?)\2)\]|(?=(?:\.|\[\])(?:\.|\[\]|$))/g;
+  const keys = Array.from(path.matchAll(segment), ([whole, index, quote, quoted]) =>
+    (quote ? quoted!.replace(/\\(\\)?/g, '$1') : index ?? whole));
   return path.startsWith('.') ? ['', ...keys] : keys;
 }
 

@@ -38,14 +38,22 @@ import { VariableScope } from './variable-scope.js';
  * folded in there, the authored value would already have replaced the
  * placeholder the runtime value belongs in.
  *
+ * A runtime variable can also be named like a path, `user.name`, and then it wins
+ * over the path into an authored `user`. It stands for itself in the first pass,
+ * which finds an exact name before it walks a path, so its placeholder is still
+ * there for the second.
+ *
  * An object or a list from a JSON data row goes to `interpolate` as itself, and is
  * walked when a path into it is looked up. Its JSON text would be walked too, by
  * character: `{{tags[0]}}` of an empty list would come out as `[`.
  */
 export function prepareVariables(
   authored: Map<string, string>,
-  runtime: Map<string, string>,
+  store: Map<string, string>,
 ): Map<string, string> {
+  // A copy: paths are expanded when they are read, which can be after a script
+  // has written to the store.
+  const runtime = new Map(store);
   const authoredValues: Record<string, unknown> = Object.fromEntries(
     Array.from(authored).filter(([name]) => !runtime.has(name)),
   );
@@ -54,6 +62,9 @@ export function prepareVariables(
       .map(([name, value]) => [name, generateOnce(value)] as const)
     : [];
   Object.assign(authoredValues, Object.fromEntries(nested));
+  for (const name of runtime.keys()) {
+    if (/[.[]/.test(name)) authoredValues[name] = `{{${name}}}`;
+  }
 
   // `interpolate` copies every variable on each call, so a value with nothing to
   // expand skips it.
@@ -79,7 +90,12 @@ export function prepareVariables(
   return prepared;
 }
 
-/** Run the generators inside a nested value, so that every path into it sees one result. */
+/**
+ * Run the generators written inside a nested value, so that every path into it sees
+ * one result. One reached through another variable runs at each read, as it does
+ * upstream. Unlike upstream, those inside a list or a key run too: Bruno would send
+ * the literal `{{$guid}}`.
+ */
 function generateOnce(value: object): object {
   const text = JSON.stringify(value);
   return text.includes('{{$') ? JSON.parse(expandDynamicVariables(text, true)) as object : value;

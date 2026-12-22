@@ -1055,6 +1055,12 @@ export interface TestResult {
 export interface SandboxAssertion {
   readonly name: string;
   readonly value: string;
+  /**
+   * What the paths in `value` lead to, by placeholder: `user.name` of a data row
+   * whose `user` is an object. Read on the host, because the variables reach the
+   * sandbox as plain text and a path cannot be followed there.
+   */
+  readonly paths?: Readonly<Record<string, string>>;
 }
 
 export interface TestRunnerOptions {

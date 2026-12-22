@@ -10,7 +10,7 @@ import {
 import { validateUrl, ssrfRemediation } from './url-validator.js';
 import { VariableStore } from './variable-store.js';
 import { prepareVariables } from './variable-preparation.js';
-import type { DataRow } from './variable-scope.js';
+import type { DataRow, VariableScope } from './variable-scope.js';
 import {
   authoredPreRequestVarNames,
   collectCapturedVariables,
@@ -27,7 +27,9 @@ import { digestRetryHeader } from './auth-digest.js';
 import { createTokenCache, resolveOAuth2, type TokenCache } from './auth-oauth2.js';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { describeNetworkError } from './network-error.js';
-import { environmentForScripts, postResponseVarsInScope, scopeVariables } from './request-vars.js';
+import {
+  assertionsInScope, environmentForScripts, postResponseVarsInScope, scopeVariables,
+} from './request-vars.js';
 import { bruFileToYamlRequest, bruAuthToYamlAuth } from './bru-to-yaml.js';
 import type { ExecutionOptions } from './execution-options.js';
 import { type ParsedRequest } from './request-discovery.js';
@@ -181,7 +183,7 @@ async function runVerification(params: {
   rootChain?: RootChain;
   scriptRunner: ScriptRunner;
   variableStore?: VariableStore;
-  baseVars: Map<string, string>;
+  baseVars: VariableScope;
   /**
    * The environment layer alone, for `bru.getEnvVar`. `baseVars` already
    * contains these values and more, so this is not a fallback for it: it is the
@@ -200,11 +202,10 @@ async function runVerification(params: {
     ownPostScripts(yaml),
     rootChain?.scriptFlow ?? 'sandwich',
   );
-  // Assertions the author switched off are dropped here rather than carried
-  // with a flag, so nothing downstream can evaluate one or report it.
-  const assertions = (yaml.assert ?? [])
-    .filter((assertion) => assertion.disabled !== true)
-    .map((assertion) => ({ name: assertion.name, value: assertion.value }));
+  const prepared = variableStore
+    ? variableStore.merge(baseVars)
+    : prepareVariables(baseVars, new Map());
+  const assertions = assertionsInScope(yaml, prepared);
   // Same drop-not-flag treatment for vars:post-response. Unlike pre-request
   // vars these values are JS EXPRESSIONS, evaluated in the sandbox with res
   // and bru in scope — which is why they travel with the sandbox job rather
@@ -222,9 +223,6 @@ async function runVerification(params: {
     return { tests: [] };
   }
 
-  const prepared = variableStore
-    ? variableStore.merge(baseVars)
-    : prepareVariables(baseVars, new Map());
   const scriptResult = await scriptRunner.runScript(testScript ?? '', response, {
     // Same budget the pre-request script gets. Omitting it here left the
     // post-response and tests scripts pinned to the runner's internal 5000ms
@@ -283,7 +281,7 @@ async function verifyTransport(params: {
   rootChain?: RootChain;
   scriptRunner: ScriptRunner;
   variableStore?: VariableStore;
-  baseVars: Map<string, string>;
+  baseVars: VariableScope;
   envVars: Map<string, string>;
   extraWarnings: string[];
 }): Promise<RequestExecutionResult> {
