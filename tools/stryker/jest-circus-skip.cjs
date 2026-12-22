@@ -58,7 +58,8 @@ function recordedNames(file) {
 }
 
 module.exports = async function run(globalConfig, config, environment, runtime, testPath, sendMessage) {
-  // Inside the copy of the project Stryker works on, which goes away with the run.
+  // Under Stryker, rootDir is its copy of the project, which goes away with the run. Jest
+  // started by hand with this configuration writes to the repository instead; git ignores it.
   const folder = join(config.rootDir, '.stryker-test-names');
   const record = join(folder, `${createHash('sha256').update(testPath).digest('hex')}.json`);
   const mutant = process.env.__STRYKER_ACTIVE_MUTANT__;

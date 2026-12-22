@@ -23,6 +23,13 @@ nothing_to_mutate() {
     exit 0
 }
 
+# Test-Guard scores errors and timeouts as Stryker does, so it must not get such a report.
+reject_unreliable_report() {
+    node tools/stryker/check-report.mjs "$report" && return 0
+    mv -f -- "$report" "${report%.json}.unreliable.json"
+    return 1
+}
+
 merge_base="$(git merge-base "$MUTATION_BASE" HEAD)" || exit 1
 changed="$(git diff --no-renames --numstat "$merge_base" -- src | awk -F '\t' '$1 != "0" { print $3 }')" || exit 1
 
@@ -52,6 +59,8 @@ if ((status != 0)); then
         && grep -Eq 'Instrumented [1-9][0-9]* source file\(s\) with 0 mutant\(s\)' "$log"; then
         nothing_to_mutate "The changed lines hold no code a mutation could break"
     fi
+    # Below the break threshold Stryker fails but still leaves a report.
+    [[ ! -f "$report" ]] || reject_unreliable_report
     exit "$status"
 fi
 
@@ -60,8 +69,4 @@ if ! grep -Eq 'Instrumented [1-9][0-9]* source file\(s\)' "$log"; then
     exit 1
 fi
 
-if ! node tools/stryker/check-report.mjs "$report"; then
-    # Test-Guard scores errors and timeouts as Stryker does, so it must not judge this report.
-    mv -f -- "$report" "${report%.json}.unreliable.json"
-    exit 1
-fi
+reject_unreliable_report || exit 1
