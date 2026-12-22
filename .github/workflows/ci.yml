@@ -244,11 +244,11 @@ jobs:
           echo "### Mutation testing"
           echo
           if [ ! -f "$REPORT" ]; then
-            grep -h '^run.sh: ' "$RUNNER_TEMP/stryker.log" || true
+            grep -h '^run.sh: \|^check-report: ' "$RUNNER_TEMP/stryker.log" || true
             echo "No usable report was written: see the log of the Run Stryker step."
             exit 0
           fi
-          grep -h '^No mutant was scored\|^run.sh: \|nothing to mutate' "$RUNNER_TEMP/stryker.log" || true
+          grep -h '^No mutant was scored\|^run.sh: \|^check-report: \|nothing to mutate' "$RUNNER_TEMP/stryker.log" || true
           echo '```'
           sed 's/\x1b\[[0-9;]*m//g' "$RUNNER_TEMP/stryker.log" | awk '/% Mutation score/{f=1} f&&/\|/'
           echo '```'
