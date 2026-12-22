@@ -4,6 +4,7 @@
 [![npm version](https://img.shields.io/npm/v/@ostico/bruno-mcp)](https://www.npmjs.com/package/@ostico/bruno-mcp)
 [![npm downloads](https://img.shields.io/npm/dw/@ostico/bruno-mcp)](https://www.npmjs.com/package/@ostico/bruno-mcp)
 [![node](https://img.shields.io/node/v/@ostico/bruno-mcp)](https://nodejs.org)
+[![mutation score](https://img.shields.io/endpoint?style=flat&url=https%3A%2F%2Fbadge-api.stryker-mutator.io%2Fgithub.com%2FOstico%2Fbruno-mcp-studio%2Fmain)](https://dashboard.stryker-mutator.io/reports/github.com/Ostico/bruno-mcp-studio/main)
 [![license](https://img.shields.io/npm/l/@ostico/bruno-mcp)](./LICENSE)
 
 **Turns an agent's API testing into files you keep: it authors and edits Bruno

@@ -30,6 +30,7 @@
     "test:unit": "jest --selectProjects unit",
     "test:integration": "jest --selectProjects integration",
     "test:coverage": "jest --coverage",
+    "mutation": "tools/stryker/run.sh",
     "lint": "eslint src/ --ext .ts",
     "format": "prettier --write src/",
     "clean": "rm -rf dist",
@@ -77,6 +78,8 @@
     "zod": "^3.22.4"
   },
   "devDependencies": {
+    "@stryker-mutator/core": "^10.2.0",
+    "@stryker-mutator/jest-runner": "^10.2.0",
     "@types/jest": "^29.0.0",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.1",

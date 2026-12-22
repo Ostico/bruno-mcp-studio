@@ -1,0 +1,121 @@
+name: Mutation testing, whole project
+
+# StrykerJS on every line of src/, for the mutation score badge of the README. Started by
+# hand only, from the Actions page or with `gh workflow run stryker-full.yml`: it takes hours
+# of machine time. Pull requests get the short run of ci.yml, on the lines they change.
+#
+# On main it sends the merged report to the Stryker dashboard, which serves the badge. On any
+# other branch it only writes the summary and the artifacts.
+on:
+  workflow_dispatch:
+    inputs:
+      parts:
+        description: 'Parallel jobs. Take more when a part reaches the time limit.'
+        type: choice
+        options: ['4', '8', '16']
+        default: '4'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stryker-full-${{ github.ref }}
+
+jobs:
+  mutate:
+    name: Part ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    # GitHub stops a job at 360. Stryker writes its report at the end, so a part that is
+    # stopped leaves none: start the run again with more parts.
+    timeout-minutes: 350
+    strategy:
+      # The other parts are still worth having, and "Re-run failed jobs" completes the set.
+      fail-fast: false
+      matrix:
+        part: >-
+          ${{ fromJSON(inputs.parts == '16' && '[1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16]'
+          || inputs.parts == '8' && '[1,2,3,4,5,6,7,8]' || '[1,2,3,4]') }}
+
+    steps:
+    - uses: actions/checkout@v6
+      with:
+        persist-credentials: false
+
+    - name: Use Node.js 24.x
+      uses: actions/setup-node@v6
+      with:
+        node-version: 24.x
+        cache: 'npm'
+
+    - name: Install dependencies
+      run: npm ci
+
+    - name: Run Stryker
+      env:
+        # The score is published, not judged: no part fails for a low one.
+        MUTATION_NO_BREAK: '1'
+        PART: ${{ matrix.part }}
+        PARTS: ${{ strategy.job-total }}
+      run: |
+        FILES="$(node tools/stryker/shard.mjs "$PART" "$PARTS")"
+        node_modules/.bin/stryker run --mutate "$FILES" --reporters json,html,progress-append-only
+
+    - name: Upload the report
+      uses: actions/upload-artifact@v7
+      with:
+        name: mutation-part-${{ matrix.part }}
+        path: reports/mutation/
+        retention-days: 14
+        if-no-files-found: error
+
+  # Runs only when every part finished, because a score without some files is another score.
+  # It holds the key of the dashboard, so it runs no code of the project.
+  publish:
+    name: Merge and publish
+    runs-on: ubuntu-latest
+    needs: mutate
+
+    steps:
+    - name: Download the reports
+      uses: actions/download-artifact@v8
+      with:
+        pattern: mutation-part-*
+        path: parts
+
+    # The parts share no file. Each numbers its tests from zero, so the links from mutants to
+    # tests are dropped rather than mixed up; the HTML report of each part still has them.
+    - name: Merge the reports
+      run: |
+        jq -s '{
+          schemaVersion: .[0].schemaVersion,
+          thresholds: .[0].thresholds,
+          files: (map(.files) | add | map_values(.mutants |= map(del(.coveredBy, .killedBy))))
+        }' parts/*/mutation.json > mutation.json
+        jq -r '[.files[].mutants[].status]
+          | (map(select(. == "Killed" or . == "Timeout")) | length) as $detected
+          | (map(select(. == "Survived" or . == "NoCoverage")) | length) as $missed
+          | "### Mutation score: \(if $detected + $missed == 0 then "none" else "\(10000 * $detected / ($detected + $missed) | round / 100)%" end)\n",
+            "| Status | Mutants |\n|---|---|",
+            (group_by(.)[] | "| \(.[0]) | \(length) |")' mutation.json >> "$GITHUB_STEP_SUMMARY"
+        {
+          echo
+          echo "RuntimeError counts mutants whose run crashed or could not import the code. They are not in the score."
+        } >> "$GITHUB_STEP_SUMMARY"
+
+    - name: Upload the merged report
+      uses: actions/upload-artifact@v7
+      with:
+        name: mutation-report-full
+        path: mutation.json
+        retention-days: 90
+
+    - name: Send the report to the Stryker dashboard
+      if: github.ref == 'refs/heads/main'
+      env:
+        STRYKER_DASHBOARD_API_KEY: ${{ secrets.STRYKER_DASHBOARD_API_KEY }}
+      run: |
+        [ -n "$STRYKER_DASHBOARD_API_KEY" ] || { echo "::error::The secret STRYKER_DASHBOARD_API_KEY is not set"; exit 1; }
+        # The header goes through stdin, which keeps the key out of the process list.
+        printf 'X-Api-Key: %s' "$STRYKER_DASHBOARD_API_KEY" | curl --fail-with-body -sS -X PUT \
+          -H @- -H 'Content-Type: application/json' --data-binary @mutation.json \
+          "https://dashboard.stryker-mutator.io/api/reports/github.com/$GITHUB_REPOSITORY/main"

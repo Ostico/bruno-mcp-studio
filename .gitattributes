@@ -30,6 +30,7 @@ tests/fixtures/csv/*.csv -text
 # use without the jest and eslint configuration excluded alongside it.
 /tests/ export-ignore
 jest.config.ts export-ignore
+stryker.config.mjs export-ignore
 .eslintrc.json export-ignore
 
 # Design notes, vendored copies of upstream SDK documentation, and the long-form guides the
