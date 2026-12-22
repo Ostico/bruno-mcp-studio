@@ -12,16 +12,14 @@ collections in place, then runs them — HTTP, WebSocket and gRPC, one identity 
 and reports per-request pass/fail you can re-run in CI.**
 
 An independent [Model Context Protocol](https://modelcontextprotocol.io) server for
-[Bruno](https://www.usebruno.com) collections. Bruno's own team publishes an official one,
-[`usebruno/bruno-mcp`](https://github.com/usebruno/bruno-mcp), which also reads, writes and
-runs collections, and runs them through the `bru` CLI. This server runs requests in its own
-process instead. That is what lets it offer execution groups with their own variable store
-and cookie jar, concurrency inside a group, gRPC and WebSocket, and authorization tests
-across several identities in one call.
+[Bruno](https://www.usebruno.com) collections. It runs requests in its own process, with
+execution groups that keep their own variable store and cookie jar, concurrency inside a
+group, gRPC and WebSocket, and authorization tests across several identities in one call.
 
-If you want the server Bruno supports, with exactly the behaviour of `bru run`, use the
-official one. If you need several identities at once, or gRPC and WebSocket, this is the
-one built for it.
+Bruno's own team publishes the official server,
+[`usebruno/bruno-mcp`](https://github.com/usebruno/bruno-mcp), built on the `bru` CLI. It is
+the one Bruno supports, and a good default. [Which one fits](#which-bruno-mcp-server-should-i-use)
+depends on the job.
 
 It gives an AI agent in Claude Code, Claude Desktop, Cursor, Windsurf, VS Code or Codex CLI eighteen tools for API testing against a real Bruno collection: create and edit requests, read them back as structured JSON, manage environments and variables, write assertions and test scripts, then **run** the collection — auth, cookies, redirects, dependency ordering and all — and get the results back in the same turn. No Bruno GUI, no Bruno CLI, no shelling out. The collection it leaves on disk is a normal Bruno collection: your CI runs it with `bru run`, your teammates open it in the Bruno app.
 
@@ -59,16 +57,16 @@ The server does not wrap the `bru` binary — it implements the request pipeline
 
 **A drift gate proves it.** Every file this server writes is parsed back with **Bruno's own reader**, per dialect, in the test suite. Asserting our bytes against our own expectations can only prove we are self-consistent; asserting them against the reader that Bruno itself uses is the only thing that catches the case where our output stops being Bruno's input. It has caught real ones — a file body that parsed cleanly and would have been sent with no body at all, for instance.
 
-The claim, then: the files are Bruno's, and for what this server implements, a run is meant to behave as `bru run` does. A difference that is not listed below is a bug worth an issue.
+The files are Bruno's, and what this server implements is meant to behave as it does in Bruno. If you find a difference that is not listed below, please open an issue.
 
-### What `bru run` does and this server does not
+### Known limits
 
 - **Auth:** AWS Signature v4, NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused.
-- **Script API:** only the calls listed under [Scripts](#scripts) exist. There is no `require()`, `bru.sendRequest`, `bru.runRequest`, `bru.runner`, `bru.setNextRequest`, `bru.setEnvVar` or `bru.cookies`, among others.
+- **Script API:** the calls listed under [Scripts](#scripts) are the ones available. Others, such as `require()` or `bru.sendRequest`, are not.
 - **Workspace global environments** are not read.
-- **The shell's environment** is not exposed as `{{process.env.NAME}}`, on purpose. Only the collection's `.env` file is.
+- **The shell's environment** is not exposed as `{{process.env.NAME}}`. Only the collection's `.env` file is.
 
-### What it does differently on purpose
+### Deliberate differences
 
 - `bru.setVar` wins over a data row. In Bruno the row wins.
 - A value captured from a response is inserted as text and never expanded again.
@@ -96,13 +94,13 @@ There are several, they do genuinely different jobs, and the honest answer is no
 | [djkz/bruno-api-mcp](https://github.com/djkz/bruno-api-mcp) | Turns each request into its own MCP tool | no | Exposes them as tools | One at a time | `.bru` | no | one per request |
 | [macarthy/bruno-mcp](https://github.com/macarthy/bruno-mcp) | Generates collection files — the project this forked from, inactive since Jul 2025 | Create only | no | no | `.bru` | n/a | 8 |
 
-Pick one of the others if: you want **the server Bruno itself maintains**, with the support and longevity that implies, or you need AWS v4, NTLM or WSSE auth or the full script API, which [this one does not have](#what-bru-run-does-and-this-server-does-not) (usebruno, and the reasonable default for one identity over HTTP); you want an agent to **understand a large existing collection** without any risk of writing to it, and search it by intent (dmpv, first published July 2026 and at 0.x, so new, and interesting); you already have the `bru` CLI in your image and only ever need "run this collection" (hungthai1401); or you want the agent to **call your API through your existing requests** as if each were a native tool (djkz).
+Pick one of the others if: you want **the server Bruno itself maintains**, with the support and longevity that implies, or you need Bruno's full script API and auth modes (usebruno, a good default); you want an agent to **understand a large existing collection** without any risk of writing to it, and search it by intent (dmpv, first published July 2026 and at 0.x, so new, and interesting); you already have the `bru` CLI in your image and only ever need "run this collection" (hungthai1401); or you want the agent to **call your API through your existing requests** as if each were a native tool (djkz).
 
 Pick this one if:
 
 - you test **several identities in one run**, each with its own variables and cookies, serial or concurrent;
-- your collection holds **gRPC or WebSocket** requests that have to be written or run;
-- you want secrets passed to a run to **stay in memory**. The official server passes run variables to `bru` as command-line arguments.
+- your collection holds **gRPC or WebSocket** requests that the agent should write or run;
+- you want the run to happen inside the server, without a CLI process.
 
 On the fork parent specifically, since this project owes it its existence: [macarthy/bruno-mcp](https://github.com/macarthy/bruno-mcp) registers eight tools — <!-- foreign-tool-names:start -->`create_collection`, `create_request`, `create_environment`, `create_crud_requests`, `create_test_suite`, `add_test_script`, `list_collections`, `get_collection_stats`<!-- foreign-tool-names:end -->. It writes `.bru` files and does not read a request back, run anything, or expose an edit tool; a `updateRequest` helper exists in its `src/bruno/request.ts` but no MCP tool reaches it.
 
