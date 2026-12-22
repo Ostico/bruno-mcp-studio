@@ -14,9 +14,11 @@
  * is `run-plan.ts`.
  */
 import { readFile } from 'node:fs/promises';
-import { isAbsolute, join, resolve } from 'node:path';
+import { extname, isAbsolute, join, resolve } from 'node:path';
 import { parseCsvRows } from './csv-parser.js';
+import { parseJsonRows } from './json-rows.js';
 import { validatePath } from './path-validator.js';
+import type { DataRow } from './variable-scope.js';
 
 /**
  * Ceiling on rows in one run, whether they came from a file or from the call.
@@ -30,7 +32,7 @@ import { validatePath } from './path-validator.js';
 export const MAX_ITERATION_ROWS = 1000;
 
 /**
- * Read the rows of a CSV data file.
+ * Read the rows of a data file: JSON when it is named `.json`, CSV otherwise.
  *
  * `reference` is taken against the collection root when relative, and must land
  * inside the collection either way. That confinement is the authorization
@@ -47,7 +49,7 @@ export const MAX_ITERATION_ROWS = 1000;
 export async function readDataFile(
   reference: string,
   collectionPath: string,
-): Promise<Record<string, string>[]> {
+): Promise<DataRow[]> {
   const target = isAbsolute(reference) ? reference : resolve(join(collectionPath, reference));
   const check = validatePath(target, collectionPath);
   if (!check.valid) {
@@ -69,11 +71,13 @@ export async function readDataFile(
     );
   }
 
-  // The parser's own refusals are written for whoever has to repair the file and
-  // name the line and column, so they are passed through with the path in front
+  // Each parser's own refusals are written for whoever has to repair the file and
+  // say where the fault is, so they are passed through with the path in front
   // of them rather than replaced with a summary of them.
   try {
-    return parseCsvRows(text).rows;
+    return extname(check.resolved).toLowerCase() === '.json'
+      ? parseJsonRows(text)
+      : parseCsvRows(text).rows;
   } catch (reason) {
     throw new Error(
       `Data file "${reference}": ${reason instanceof Error ? reason.message : String(reason)}`,
@@ -90,10 +94,10 @@ export async function readDataFile(
  * obviously right than the others.
  */
 export async function resolveRows(
-  scope: { data?: Record<string, string>[]; dataFile?: string },
+  scope: { data?: DataRow[]; dataFile?: string },
   collectionPath: string,
   label: string,
-): Promise<Record<string, string>[] | undefined> {
+): Promise<DataRow[] | undefined> {
   if (scope.data !== undefined && scope.dataFile !== undefined) {
     throw new Error(
       `${label} gives both \`data\` and \`dataFile\`. Pass one: rows from two sources `

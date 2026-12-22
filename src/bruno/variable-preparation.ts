@@ -1,5 +1,7 @@
 import { interpolate } from '@usebruno/common';
 import { substitute } from './env-loader.js';
+import { expandDynamicVariables } from './dynamic-variables.js';
+import { VariableScope } from './variable-scope.js';
 
 /**
  * Resolve the variables a request is built from, by where their values came
@@ -35,18 +37,48 @@ import { substitute } from './env-loader.js';
  * another authored value. Such a name is therefore withheld from the first pass:
  * folded in there, the authored value would already have replaced the
  * placeholder the runtime value belongs in.
+ *
+ * A runtime variable can also be named like a path, `user.name`, and then it wins
+ * over the path into an authored `user`. It stands for itself in the first pass,
+ * which finds an exact name before it walks a path, so its placeholder is still
+ * there for the second.
+ *
+ * Any value of a JSON data row that is not text goes to `interpolate` as itself, and
+ * is walked when a path into it is looked up. Its JSON text would be walked too, by
+ * character: `{{tags[0]}}` of an empty list would come out as `[`.
  */
 export function prepareVariables(
   authored: Map<string, string>,
-  runtime: Map<string, string>,
+  store: Map<string, string>,
 ): Map<string, string> {
-  const authoredValues = Object.fromEntries(
+  // A copy: paths are expanded when they are read, which can be after a script
+  // has written to the store.
+  const runtime = new Map(store);
+  const authoredValues: Record<string, unknown> = Object.fromEntries(
     Array.from(authored).filter(([name]) => !runtime.has(name)),
   );
-  const prepared = new Map<string, string>();
+  const nested = authored instanceof VariableScope
+    ? Array.from(authored.nestedValues).filter(([name]) => !runtime.has(name))
+      .map(([name, value]) => [name, generateOnce(value)] as const)
+    : [];
+  Object.assign(authoredValues, Object.fromEntries(nested));
+  for (const name of runtime.keys()) {
+    if (/[.[]/.test(name)) authoredValues[name] = `{{${name}}}`;
+  }
 
+  // `interpolate` copies every variable on each call, so a value with nothing to
+  // expand skips it.
+  const expand = (value: string): string => substitute(
+    value.includes('{{') ? interpolate(value, authoredValues) : value,
+    runtime,
+  );
+
+  const prepared = new VariableScope(expand);
   for (const [name, value] of authored) {
-    prepared.set(name, substitute(interpolate(value, authoredValues), runtime));
+    prepared.set(name, expand(value));
+  }
+  for (const [name, value] of nested) {
+    prepared.setNested(name, value);
   }
 
   // After the authored pass, so a name in both tiers resolves to the runtime
@@ -56,4 +88,15 @@ export function prepareVariables(
   }
 
   return prepared;
+}
+
+/**
+ * Run the generators written inside a nested value, so that every path into it sees
+ * one result. One reached through another variable runs at each read, as it does
+ * upstream. Unlike upstream, those inside a list or a key run too: Bruno would send
+ * the literal `{{$guid}}`.
+ */
+function generateOnce(value: unknown): unknown {
+  const text = JSON.stringify(value);
+  return text.includes('{{$') ? JSON.parse(expandDynamicVariables(text, true)) : value;
 }

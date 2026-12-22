@@ -94,6 +94,20 @@ describe('reading a data file', () => {
     );
   });
 
+  it.each(['users.json', 'USERS.JSON'])('reads %s as JSON', async (name) => {
+    await writeFile(join(root, name), '[{"user":"alice","id":1}]', 'utf8');
+
+    expect(await readDataFile(name, root)).toEqual([{ user: 'alice', id: 1 }]);
+  });
+
+  it('names the file when its JSON is refused', async () => {
+    await writeFile(join(root, 'users.json'), '{"user":"alice"}', 'utf8');
+
+    await expect(readDataFile('users.json', root)).rejects.toThrow(
+      /Data file "users\.json": the file holds an object, not a list of rows/,
+    );
+  });
+
   it('refuses a file with a header and no rows', async () => {
     await writeFile(join(root, 'empty.csv'), 'user,password\n', 'utf8');
 

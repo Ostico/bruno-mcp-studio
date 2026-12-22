@@ -16,7 +16,8 @@
 
 import { substitute } from './env-loader.js';
 import type { RootChain } from './collection-roots.js';
-import type { BruVar, BruVarSets, YamlRequest, YamlVar, YamlVars } from './types.js';
+import type { BruVar, BruVarSets, SandboxAssertion, YamlRequest, YamlVar, YamlVars } from './types.js';
+import { VariableScope, type DataRow } from './variable-scope.js';
 
 /**
  * Every authored variable in scope for one request, weakest first:
@@ -54,9 +55,9 @@ export function scopeVariables(
   environment: Map<string, string>,
   request: YamlRequest,
   roots?: RootChain,
-  row: Record<string, string> = {},
-): Map<string, string> {
-  const scope = new Map<string, string>();
+  row: DataRow = {},
+): VariableScope {
+  const scope = new VariableScope();
   const layer = (vars: YamlVar[] = []): void => {
     for (const { name, value, disabled } of vars) {
       if (disabled === true) continue;
@@ -69,7 +70,10 @@ export function scopeVariables(
   for (const [name, value] of environment) scope.set(name, value);
   layer(roots?.folderVars);
   layer(request.vars?.preRequest);
-  for (const [name, value] of Object.entries(row)) scope.set(name, value);
+  for (const [name, value] of Object.entries(row)) {
+    if (typeof value === 'string') scope.set(name, value);
+    else scope.setNested(name, value);
+  }
   for (const [name, value] of Object.entries(roots?.dotEnv ?? {})) {
     scope.set(`process.env.${name}`, value);
   }
@@ -111,6 +115,27 @@ export function postResponseVarsInScope(
     if (entry.disabled !== true) byName.set(entry.name, entry.value);
   }
   return Array.from(byName, ([name, value]) => ({ name, value }));
+}
+
+/**
+ * The assertions to evaluate for one request, each with the values its placeholders stand for.
+ *
+ * One the author switched off is dropped here rather than carried with a flag, so
+ * nothing downstream can evaluate or report it.
+ */
+export function assertionsInScope(
+  request: YamlRequest,
+  prepared: Map<string, string>,
+): SandboxAssertion[] {
+  return (request.assert ?? [])
+    .filter((assertion) => assertion.disabled !== true)
+    .map(({ name, value }) => ({
+      name,
+      value,
+      placeholders: Object.fromEntries(
+        Array.from(value.matchAll(/\{\{([^}]+)\}\}/g), ([, path]) => [path!, prepared.get(path!)]),
+      ),
+    }));
 }
 
 /**

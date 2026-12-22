@@ -96,6 +96,64 @@ get {
     expect(urls()).toEqual(['https://api.test/users/alice', 'https://api.test/users/bob']);
   });
 
+  it('reads the rows from a JSON file, nested values by their path', async () => {
+    const root = await collection({
+      'bruno.json': BRUNO_JSON,
+      'get.bru': GET_USER.replace('{{user}}', '{{user.name}}/{{id}}'),
+      'data/users.json': '[{"user":{"name":"alice"},"id":1},{"user":{"name":"bob"},"id":2}]',
+    });
+
+    await RequestExecutor.executeCollection(root, { dataFile: 'data/users.json' });
+
+    expect(urls()).toEqual([
+      'https://api.test/users/alice/1',
+      'https://api.test/users/bob/2',
+    ]);
+  });
+
+  it('compares an assertion with a nested value of the row', async () => {
+    mockFetch.mockResolvedValue(ok({ name: 'alice', none: '' }));
+    const root = await collection({
+      'bruno.json': BRUNO_JSON,
+      'get.bru': `${GET_USER.replace('{{user}}', '1')}
+assert {
+  res.body.name: eq {{user.name}}
+  res.body.name: neq {{user.name}}
+  res.body.name: in {{user.id}},{{user.tags[0]}}
+  res.body.none: eq {{user.missing}}
+}
+`,
+      'data/users.json': '[{"user":{"name":"alice","tags":["alice"],"id":1}}]',
+    });
+
+    const result = await RequestExecutor.executeCollection(root, {
+      scriptRunner: TestRunner,
+      dataFile: 'data/users.json',
+    });
+
+    expect(result.groups![0]!.results[0]!.tests.map((test) => test.status))
+      .toEqual(['pass', 'fail', 'pass', 'fail']);
+  });
+
+  it('fills a nested value again after a pre-request script set a variable', async () => {
+    const root = await collection({
+      'bruno.json': BRUNO_JSON,
+      'get.bru': `${GET_USER.replace('{{user}}', '{{user.name}}/{{step}}')}
+script:pre-request {
+  bru.setVar("step", "2");
+}
+`,
+      'data/users.json': '[{"user":{"name":"alice"}}]',
+    });
+
+    await RequestExecutor.executeCollection(root, {
+      scriptRunner: TestRunner,
+      dataFile: 'data/users.json',
+    });
+
+    expect(urls()).toEqual(['https://api.test/users/alice/2']);
+  });
+
   it('does not echo the rows back in the result', async () => {
     // A row read from a file is file content, and a column named `password`
     // must not turn up in a transcript because the run reported what it bound.

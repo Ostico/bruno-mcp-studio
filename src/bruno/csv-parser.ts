@@ -24,11 +24,11 @@
  * a row whose field count disagrees with the header row.
  *
  * Every value is a string. A CSV cell cannot say whether `1` is a number, and
- * nothing here guesses; a data file that needs typed values should be `.json`.
+ * nothing here guesses.
  */
 
 /** Written as an escape because the character itself is invisible in a source file. */
-const BOM = /^\uFEFF/;
+export const BOM = /^\uFEFF/;
 
 /** Separators of the wider CSV world, used to recognise a file this reader cannot take. */
 const FOREIGN_DELIMITERS = [';', '\t'];

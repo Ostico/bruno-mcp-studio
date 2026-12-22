@@ -14,6 +14,7 @@ import {
   type ParsedRequest,
 } from './request-discovery.js';
 import type { ParseFailure } from './types.js';
+import { rowAsText, type DataRow } from './variable-scope.js';
 
 export interface GroupInput {
   name?: string;
@@ -29,7 +30,7 @@ export interface GroupInput {
   parallel?: boolean;
   /** Rows to iterate this group over, given inline. Mutually exclusive with `dataFile`. */
   data?: Record<string, string>[];
-  /** A CSV inside the collection whose rows this group iterates over. */
+  /** A CSV or JSON file inside the collection whose rows this group iterates over. */
   dataFile?: string;
   /**
    * Hold this group until another group has completed a number of its requests.
@@ -94,7 +95,7 @@ export interface ResolvedGroup {
    * because a row outranks folder and request variables, and the rest of
    * `variables` does not.
    */
-  row?: Record<string, string>;
+  row?: DataRow;
   /**
    * The gate this group waits on before its first request, normalised. Every
    * iteration of an expanded group carries the same gate: each row is its own
@@ -111,7 +112,7 @@ export interface RunPlanInput {
   variables?: Record<string, string>;
   /** Rows every group iterates over unless it gives its own. */
   data?: Record<string, string>[];
-  /** A CSV inside the collection whose rows every group iterates over. */
+  /** A CSV or JSON file inside the collection whose rows every group iterates over. */
   dataFile?: string;
 }
 
@@ -266,7 +267,7 @@ export async function buildRunPlan(
         // authored override, which is the tier that recurses through
         // interpolation — a cell holding `{{host}}` resolves, exactly as the
         // same value written into `variables` by hand would.
-        variables: { ...resolved.variables, ...row },
+        variables: { ...resolved.variables, ...rowAsText(row) },
         row,
         iterationIndex,
       });

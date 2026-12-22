@@ -41,6 +41,16 @@ export function stripJsonComments(text: string): string {
   return stripComments(text);
 }
 
+/** The first syntax error in a JSON text. A trailing comma always is one. */
+export function firstJsonSyntaxError(
+  text: string,
+  options: { disallowComments: boolean },
+): ParseError | undefined {
+  const errors: ParseError[] = [];
+  parseJsonc(text, errors, { ...options, allowTrailingComma: false });
+  return errors[0];
+}
+
 /**
  * Describe the first syntax error in a JSON payload, or nothing if it is valid.
  *
@@ -55,9 +65,7 @@ export function stripJsonComments(text: string): string {
  */
 export function describeJsonSyntaxError(text: string): string | undefined {
   if (text.trim() === '') return undefined;
-  const errors: ParseError[] = [];
-  parseJsonc(text, errors, { allowTrailingComma: false, disallowComments: false });
-  const first = errors[0];
+  const first = firstJsonSyntaxError(text, { disallowComments: false });
   if (first === undefined) return undefined;
   return `${printParseErrorCode(first.error)} at offset ${first.offset}`;
 }

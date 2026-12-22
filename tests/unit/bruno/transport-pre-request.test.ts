@@ -358,3 +358,22 @@ describe('a transport request with no script and no collection or folder root', 
     expect(scriptRunner.runPreRequestScript).not.toHaveBeenCalled();
   });
 });
+
+describe('a data row with nested values on a transport request', () => {
+  const ROWS = '[{"user":{"name":"alice"},"room":"lobby"}]';
+
+  it.each([
+    ['WebSocket', wsRequest, wsInput],
+    ['gRPC', grpcRequest, grpcInput],
+  ])('%s reads them by path, and still does once a script has set a variable', async (_kind, request, input) => {
+    for (const script of ['const unused = 1;', 'bru.setVar("room", "prices");']) {
+      jest.clearAllMocks();
+      const root = await collection('r.yml', request(script));
+      await fs.writeFile(join(root, 'rows.json'), ROWS);
+
+      await RequestExecutor.executeCollection(root, { scriptRunner: TestRunner, dataFile: 'rows.json' });
+
+      expect(varsOf(input()).get('user.name')).toBe('alice');
+    }
+  });
+});

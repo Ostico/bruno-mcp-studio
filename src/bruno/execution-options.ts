@@ -94,7 +94,7 @@ export interface ExecutionOptions {
    * two sources of rows in one scope have no obvious merge.
    */
   data?: Record<string, string>[];
-  /** A CSV inside the collection, read into `data`'s place. */
+  /** A CSV or JSON file inside the collection, read into `data`'s place. */
   dataFile?: string;
   /**
    * Whether responses' cookies are kept and sent on later requests in the same
