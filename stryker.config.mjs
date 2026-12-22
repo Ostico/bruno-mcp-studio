@@ -17,7 +17,9 @@ export default {
   concurrency: 4,
   // Otherwise a failed run leaves its copy of the project behind.
   cleanTempDir: 'always',
-  timeoutMS: 10000,
+  // On top of 1.5 times the duration of the tests and the start-up time of the first run.
+  // That run had the machine to itself; the mutant runs share it.
+  timeoutMS: 30000,
   // Module-level code runs once, on import, so testing a mutant there means running
   // the whole suite again.
   ignoreStatic: true,

@@ -7,9 +7,8 @@
 # the failure stands. Stryker's allowEmpty option would pass both. A string literal counts
 # as a mutant here, although the config excludes it, so an untested file of strings fails.
 #
-# Stryker passes, and this fails: a mutant ended in an error, usually a crashed test runner.
-# Stryker leaves it out of the score, and a score with nothing in it passes any threshold.
-# The same goes for a change that matched no file.
+# Stryker passes, and this fails: too many mutants ended in an error or ran out of time (see
+# check-report.mjs), or the change matched no file.
 set -uo pipefail
 cd "$(git rev-parse --show-toplevel)" || exit 1
 
@@ -22,6 +21,13 @@ nothing_to_mutate() {
     mkdir -p "$(dirname "$report")"
     echo '{"schemaVersion": "2", "thresholds": {"high": 80, "low": 60}, "files": {}}' > "$report"
     exit 0
+}
+
+# Test-Guard scores errors and timeouts as Stryker does, so it must not get such a report.
+reject_unreliable_report() {
+    node tools/stryker/check-report.mjs "$report" && return 0
+    mv -f -- "$report" "${report%.json}.unreliable.json"
+    return 1
 }
 
 merge_base="$(git merge-base "$MUTATION_BASE" HEAD)" || exit 1
@@ -53,6 +59,8 @@ if ((status != 0)); then
         && grep -Eq 'Instrumented [1-9][0-9]* source file\(s\) with 0 mutant\(s\)' "$log"; then
         nothing_to_mutate "The changed lines hold no code a mutation could break"
     fi
+    # Below the break threshold Stryker fails but still leaves a report.
+    [[ ! -f "$report" ]] || reject_unreliable_report
     exit "$status"
 fi
 
@@ -61,27 +69,4 @@ if ! grep -Eq 'Instrumented [1-9][0-9]* source file\(s\)' "$log"; then
     exit 1
 fi
 
-if ! node - "$report" <<'JS'
-const { readFileSync } = require('node:fs');
-const { files } = JSON.parse(readFileSync(process.argv[2], 'utf8'));
-const mutants = Object.values(files).flatMap((file) => file.mutants);
-const count = (...names) => mutants.filter(({ status }) => names.includes(status)).length;
-
-// A mutant in code that runs on import can make the import throw. That is the tests noticing
-// it, not a broken run, unless the test runner itself crashed.
-const broken = mutants.filter(({ status, static: onImport, statusReason = '' }) =>
-  status === 'Pending' || status === 'CompileError'
-  || (status === 'RuntimeError' && (!onImport || statusReason.startsWith('Test runner crashed'))));
-if (broken.length > 0) {
-  console.error(`run.sh: ${broken.length} mutant(s) ended in an error, so the score is not reliable`);
-  process.exit(1);
-}
-if (count('Killed', 'Timeout', 'Survived', 'NoCoverage') === 0) {
-  console.log(`No mutant was scored (${count('Ignored')} ignored, ${count('RuntimeError')} broke an import): this says little about the tests of this change.`);
-}
-JS
-then
-    # Test-Guard leaves errors out of the score too, so it must not judge this report.
-    mv -f -- "$report" "${report%.json}.unreliable.json"
-    exit 1
-fi
+reject_unreliable_report || exit 1

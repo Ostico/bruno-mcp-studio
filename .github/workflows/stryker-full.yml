@@ -64,11 +64,17 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: mutation-part-${{ matrix.part }}
+        # "Re-run failed jobs" uploads the part again.
+        overwrite: true
         path: reports/mutation/
         retention-days: 14
         if-no-files-found: error
 
-  # Runs only when every part finished, because a score without some files is another score.
+    # After the upload, so that a rejected report can still be read.
+    - name: Check that the score can be trusted
+      run: node tools/stryker/check-report.mjs reports/mutation/mutation.json
+
+  # Runs only when every part finished with a sound report, because a score without some files is another score.
   # It holds the key of the dashboard, so it runs no code of the project.
   publish:
     name: Merge and publish

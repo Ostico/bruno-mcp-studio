@@ -12,6 +12,7 @@ const unit = jestConfig.projects.find((project) => project.displayName === 'unit
 export default {
   ...unit,
   rootDir: fileURLToPath(new URL('../../', import.meta.url)),
+  testRunner: fileURLToPath(new URL('./jest-circus-skip.cjs', import.meta.url)),
   // The meta tests read the repository itself, .git included, which Stryker's copy lacks.
   // The surface budget is the exception: it is the only test of surface-metrics.ts.
   testPathIgnorePatterns: ['/node_modules/', '<rootDir>/tests/unit/meta/(?!surface-budget)'],
