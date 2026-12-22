@@ -97,7 +97,7 @@ describe('reading a data file', () => {
   it.each(['users.json', 'USERS.JSON'])('reads %s as JSON', async (name) => {
     await writeFile(join(root, name), '[{"user":"alice","id":1}]', 'utf8');
 
-    expect(await readDataFile(name, root)).toEqual([{ user: 'alice', id: '1' }]);
+    expect(await readDataFile(name, root)).toEqual([{ user: 'alice', id: 1 }]);
   });
 
   it('names the file when its JSON is refused', async () => {

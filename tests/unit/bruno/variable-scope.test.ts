@@ -25,6 +25,9 @@ const ROW: DataRow = {
   m: [[1, 2], [3, 4]],
   tags: ['x'],
   none: {},
+  empty: null,
+  count: 14,
+  on: true,
   odd: { '1.5': 'decimal', '1.25': 'two places', '-1': 'negative', 'a.b': 1, 'q"q': 2, 'back\\slash': 3 },
   dotted: { 'b.c': 'one key', b: { c: 'two keys' } },
 };
@@ -36,6 +39,7 @@ describe('a path into a data row', () => {
     'a[0].b.1', 'a.0.b[1]', 'm[0].1', 'm.0[1]', 'm[1]', 'tags.length', 'none', 'dotted.b.c',
     'odd["a.b"]', 'odd["q\\"q"]', 'odd["back\\\\slash"]', 'odd["back\\slash"]', '[[', 'user[]',
     'user.missing', 'tags[4]', 'tags[4].x', 'user.gone.x', 'user..name', '.user', 'user.', 'nobody.name',
+    'empty', 'empty[0]', 'count', 'count.length', 'count[0]', 'on', 'on[0]',
     'odd[1.5]', 'odd[1.25]', 'odd[-1]', 'user[', 'user]', 'user[name', '[0]', 'user[[name]]',
   ])('{{%s}} becomes what Bruno makes of it, directly and through a variable', (path) => {
     const template = `<{{${path}}}>`;

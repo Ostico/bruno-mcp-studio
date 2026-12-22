@@ -96,7 +96,7 @@ export function prepareVariables(
  * upstream. Unlike upstream, those inside a list or a key run too: Bruno would send
  * the literal `{{$guid}}`.
  */
-function generateOnce(value: object): object {
+function generateOnce(value: unknown): unknown {
   const text = JSON.stringify(value);
-  return text.includes('{{$') ? JSON.parse(expandDynamicVariables(text, true)) as object : value;
+  return text.includes('{{$') ? JSON.parse(expandDynamicVariables(text, true)) : value;
 }

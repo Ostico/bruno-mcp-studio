@@ -71,8 +71,8 @@ export function scopeVariables(
   layer(roots?.folderVars);
   layer(request.vars?.preRequest);
   for (const [name, value] of Object.entries(row)) {
-    if (typeof value === 'object') scope.setNested(name, value);
-    else scope.set(name, value);
+    if (typeof value === 'string') scope.set(name, value);
+    else scope.setNested(name, value);
   }
   for (const [name, value] of Object.entries(roots?.dotEnv ?? {})) {
     scope.set(`process.env.${name}`, value);

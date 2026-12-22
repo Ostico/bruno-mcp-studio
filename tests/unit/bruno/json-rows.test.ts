@@ -15,11 +15,11 @@ const messageOf = (text: string): string => {
 };
 
 describe('reading rows from JSON', () => {
-  it('reads one row per object, in file order, every value as text', () => {
+  it('reads one row per object, in file order, every value as it is', () => {
     expect(parseJsonRows('[{"user":"alice","id":7},{"user":"bob","admin":true,"note":null}]'))
       .toEqual([
-        { user: 'alice', id: '7' },
-        { user: 'bob', admin: 'true', note: 'null' },
+        { user: 'alice', id: 7 },
+        { user: 'bob', admin: true, note: null },
       ]);
   });
 

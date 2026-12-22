@@ -8,10 +8,10 @@
  * literally named `user.name`, and fill the map with hundreds of entries.
  */
 
-/** One iteration's values. Scalars are text already; an object or a list is kept whole. */
-export type DataRow = Record<string, string | object>;
+/** One iteration's values: text from a CSV file or the caller, any JSON value from a JSON file. */
+export type DataRow = Record<string, unknown>;
 
-/** The row as plain variables: an object or a list is its JSON, as Bruno inserts it. */
+/** The row as plain variables, each the text Bruno inserts for it: an object or a list is its JSON. */
 export function rowAsText(row: DataRow): Record<string, string> {
   return Object.fromEntries(Object.entries(row).map(([name, value]) => [name, asText(value)]));
 }
@@ -38,19 +38,22 @@ function pathKeys(path: string): string[] {
 }
 
 export class VariableScope extends Map<string, string> {
-  private readonly nested = new Map<string, object>();
+  private readonly nested = new Map<string, unknown>();
 
   /** `expand` resolves the placeholders inside a nested value once it is read. */
   constructor(private readonly expand: (text: string) => string = (text) => text) {
     super();
   }
 
-  /** The variables that hold an object or a list, by name. */
-  get nestedValues(): ReadonlyMap<string, object> {
+  /**
+   * The variables that are not text, by name. A `null` or a number is one too: a
+   * path into its text would find a character, `n` for `{{tags[0]}}`.
+   */
+  get nestedValues(): ReadonlyMap<string, unknown> {
     return this.nested;
   }
 
-  setNested(name: string, value: object): void {
+  setNested(name: string, value: unknown): void {
     super.set(name, this.expand(asText(value)));
     this.nested.set(name, value);
   }

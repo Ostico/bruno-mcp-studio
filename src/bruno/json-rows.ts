@@ -1,8 +1,8 @@
 /**
  * A JSON reader for data rows: a list of objects, one per iteration.
  *
- * A scalar becomes the text Bruno's interpolation inserts for it: `7`, `true`,
- * `null`. An object or a list is kept, so `{{user.name}}` can be read from it.
+ * Values are kept as they are, as Bruno keeps them, so `{{user.name}}` can be read
+ * from an object and nothing can be read from a `null`.
  *
  * Refusals carry positions and kinds, never content: a row holds the credentials
  * the run is about, and the message `JSON.parse` throws quotes the text around
@@ -12,7 +12,7 @@ import { printParseErrorCode } from 'jsonc-parser';
 import { BOM } from './csv-parser.js';
 import { firstJsonSyntaxError } from './json-body.js';
 import { nameFault } from './runtime-variables.js';
-import { asText, type DataRow } from './variable-scope.js';
+import type { DataRow } from './variable-scope.js';
 
 function kindOf(value: unknown): string {
   if (value === null) return 'null';
@@ -71,7 +71,7 @@ export function parseJsonRows(text: string): DataRow[] {
       if (fault !== null) {
         throw new Error(`row ${index + 1} has a variable that cannot be used: ${fault}.`);
       }
-      return [name, typeof value === 'object' && value !== null ? value : asText(value)];
+      return [name, value];
     }));
   });
 }

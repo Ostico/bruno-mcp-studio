@@ -112,18 +112,18 @@ get {
   });
 
   it('compares an assertion with a nested value of the row', async () => {
-    mockFetch.mockResolvedValue(ok({ name: 'alice' }));
+    mockFetch.mockResolvedValue(ok({ name: 'alice', none: '' }));
     const root = await collection({
       'bruno.json': BRUNO_JSON,
       'get.bru': `${GET_USER.replace('{{user}}', '1')}
 assert {
   res.body.name: eq {{user.name}}
   res.body.name: neq {{user.name}}
-  res.body.name: in {{user.tags[0]}},{{id}}
-  res.body.name: neq {{user.missing}}
+  res.body.name: in {{user.id}},{{user.tags[0]}}
+  res.body.none: eq {{user.missing}}
 }
 `,
-      'data/users.json': '[{"user":{"name":"alice","tags":["alice"]},"id":1}]',
+      'data/users.json': '[{"user":{"name":"alice","tags":["alice"],"id":1}}]',
     });
 
     const result = await RequestExecutor.executeCollection(root, {
@@ -132,7 +132,7 @@ assert {
     });
 
     expect(result.groups![0]!.results[0]!.tests.map((test) => test.status))
-      .toEqual(['pass', 'fail', 'pass', 'pass']);
+      .toEqual(['pass', 'fail', 'pass', 'fail']);
   });
 
   it('fills a nested value again after a pre-request script set a variable', async () => {
