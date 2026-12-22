@@ -96,6 +96,21 @@ get {
     expect(urls()).toEqual(['https://api.test/users/alice', 'https://api.test/users/bob']);
   });
 
+  it('reads the rows from a JSON file, nested values by their path', async () => {
+    const root = await collection({
+      'bruno.json': BRUNO_JSON,
+      'get.bru': GET_USER.replace('{{user}}', '{{user.name}}/{{id}}'),
+      'data/users.json': '[{"user":{"name":"alice"},"id":1},{"user":{"name":"bob"},"id":2}]',
+    });
+
+    await RequestExecutor.executeCollection(root, { dataFile: 'data/users.json' });
+
+    expect(urls()).toEqual([
+      'https://api.test/users/alice/1',
+      'https://api.test/users/bob/2',
+    ]);
+  });
+
   it('does not echo the rows back in the result', async () => {
     // A row read from a file is file content, and a column named `password`
     // must not turn up in a transcript because the run reported what it bound.

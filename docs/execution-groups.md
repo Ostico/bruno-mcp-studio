@@ -188,10 +188,14 @@ override one value without restating the rest.
 
 ## Iterations: data rows expand into groups
 
-`data` (rows inline) and `dataFile` (a CSV inside the collection, whose first line names the
-columns) turn one group into one group per row. Each expanded group is a full group — its
+`data` (rows inline) and `dataFile` (a CSV or JSON file inside the
+collection) turn one group into one group per row. Each expanded group is a full group — its
 own store, jar and token cache — and carries an `iterationIndex` in the result so rows stay
 distinguishable.
+
+The first line of a CSV names the columns. A file named `.json` is a list of objects, one per
+row: `[{"user": {"name": "alice"}, "id": 7}]`. Every value reaches a request as text, so
+`{{id}}` is `7`, `{{user}}` is the object's JSON and `{{user.name}}` is `alice`.
 
 Rows may be given on the run or on a group, and `data` and `dataFile` are mutually
 exclusive at each level. A group that has its own rows uses them *instead of* the run's, not

@@ -29,7 +29,7 @@ export interface GroupInput {
   parallel?: boolean;
   /** Rows to iterate this group over, given inline. Mutually exclusive with `dataFile`. */
   data?: Record<string, string>[];
-  /** A CSV inside the collection whose rows this group iterates over. */
+  /** A CSV or JSON file inside the collection whose rows this group iterates over. */
   dataFile?: string;
   /**
    * Hold this group until another group has completed a number of its requests.
@@ -111,7 +111,7 @@ export interface RunPlanInput {
   variables?: Record<string, string>;
   /** Rows every group iterates over unless it gives its own. */
   data?: Record<string, string>[];
-  /** A CSV inside the collection whose rows every group iterates over. */
+  /** A CSV or JSON file inside the collection whose rows every group iterates over. */
   dataFile?: string;
 }
 

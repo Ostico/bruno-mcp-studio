@@ -46,7 +46,10 @@ export function prepareVariables(
   const prepared = new Map<string, string>();
 
   for (const [name, value] of authored) {
-    prepared.set(name, substitute(interpolate(value, authoredValues), runtime));
+    // `interpolate` copies every variable on each call, and a nested JSON data
+    // row can bring hundreds: a value with nothing to expand skips it.
+    const expanded = value.includes('{{') ? interpolate(value, authoredValues) : value;
+    prepared.set(name, substitute(expanded, runtime));
   }
 
   // After the authored pass, so a name in both tiers resolves to the runtime
