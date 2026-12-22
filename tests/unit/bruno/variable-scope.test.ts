@@ -83,6 +83,14 @@ describe('a path into a data row', () => {
     expect(substitute('{{alias}}', vars)).toBe(id);
   });
 
+  it('keeps a generated text that holds line breaks', () => {
+    const vars = prepare({ post: { body: '{{$randomLoremParagraphs}}' } });
+    const body = substitute('{{post.body}}', vars);
+
+    expect(body).toContain('\n');
+    expect(JSON.parse(substitute('{{post}}', vars))).toEqual({ body });
+  });
+
   it('is gone once a script sets the variable it starts from', () => {
     const store = new VariableStore();
     store.set('user', 'bob');
