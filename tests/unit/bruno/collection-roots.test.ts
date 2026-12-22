@@ -4,8 +4,8 @@
  * These files were previously known only as things to exclude from request
  * discovery, so a collection-wide header or auth vanished without a word. What
  * matters here is that both dialects are read, that the nearest definition wins,
- * and that a setting which is read but NOT yet applied says so — silence is the
- * defect being closed.
+ * and that a root which cannot be applied says so; silence is the defect being
+ * closed.
  */
 
 import { createRootLoader } from '../../../src/bruno/collection-roots';
@@ -85,6 +85,10 @@ describe('createRootLoader', () => {
       headers: [],
       auth: undefined,
       unapplied: [],
+      collectionVars: [],
+      folderVars: [],
+      postResponseVars: [],
+      dotEnv: {},
       scripts: [],
       scriptFlow: 'sandwich',
     });
@@ -173,7 +177,7 @@ describe('createRootLoader', () => {
     expect(chain.auth).toMatchObject({ type: 'basic' });
   });
 
-  it('reports what a root declares but does not apply', async () => {
+  it('carries variables and scripts, and reports neither as unapplied', async () => {
     fsWith({
       '/c/collection.bru': `vars:pre-request {
   collection_var: value
@@ -192,14 +196,10 @@ tests {
 
     const chain = await loader.forRequest('/c/Request.yml');
 
-    // Named individually so a caller knows which setting is missing, not just
-    // that something is. Scripts and tests used to be listed here too; L12 runs
-    // them now, so the only thing left unapplied is root vars.
-    expect(chain.unapplied.join(' | ')).toContain('pre-request variables');
-    expect(chain.unapplied.join(' | ')).not.toContain('script');
-    expect(chain.unapplied.join(' | ')).not.toContain('tests');
-    expect(chain.unapplied.every(note => note.startsWith('collection.bru'))).toBe(true);
-    // ...and they are reported as something to run rather than dropped.
+    // Both used to be listed as not applied. A note about a setting that now
+    // takes effect would send its reader looking for a fault that is not there.
+    expect(chain.unapplied).toEqual([]);
+    expect(chain.collectionVars).toEqual([{ name: 'collection_var', value: 'value' }]);
     expect(chain.scripts).toEqual([
       {
         source: 'collection.bru',

@@ -608,7 +608,9 @@ The tools take variables as a flat object (`{"baseUrl": "..."}`) and write that 
 
 `{{name}}` is substituted into urls, headers, bodies and auth. Disabled variables are skipped; unresolved ones are left as written and named in the run's warnings.
 
-Precedence, lowest first: environment file → run `variables` → a request's own `vars` → `bru.setVar` during the run. This matches Bruno's `--env-var` behaviour.
+Precedence, lowest first: collection variables → environment file → run `variables` → folder variables, the nearest folder winning → a request's own `vars` → `data` / `dataFile` row → `bru.setVar` during the run. A folder variable therefore beats a run variable of the same name, as it does with Bruno's `--env-var`. The order is Bruno's except for the last pair: there a data row beats `bru.setVar`.
+
+`{{process.env.NAME}}` reads the `.env` file at the collection root. Only that file: `bru run` also exposes the environment of the shell it runs in, and this server does not, because a request an agent wrote could then send any secret in it anywhere. A name the file does not declare is reported as unresolved.
 
 A variable may be built out of others: `base_url: "https://{{host}}/{{stage}}"` resolves the way it does under `bru run`, using Bruno's own `interpolate`. One exception, deliberate: a value **captured from a response** — by `bru.setVar` or a post-response `vars` block — is inserted as text and never scanned again, so a response echoing `key={{api_key}}` cannot make the next request send your key.
 
@@ -744,6 +746,8 @@ Steps 1 to 5 are frames the request file already stores, so only step 6 needs an
 **Scripts** run in a V8 context inside a forked, disposable process. The child gets a scrubbed environment, so a script that escapes the context still cannot read the server's secrets — they are not in its address space. Its stdout is piped, never inherited, so it cannot write onto the MCP JSON-RPC stream. A runaway script is bounded by SIGKILL on the child, which the in-context timeout alone cannot guarantee. This is defence in depth via an OS process, not a jail: it does not prevent code from running in the child, it makes running there worthless.
 
 **Paths.** Request references must stay inside the collection. `collectionRoot` must contain the collection path. Environment names may not contain separators.
+
+**`.env`.** The collection's own `.env` file is read so that `{{process.env.NAME}}` resolves, as in Bruno, so a request in that collection can send its values. Results are not scrubbed of them: a value placed in a URL path, or echoed in a response body, comes back as it is. The server's own environment is never exposed.
 
 **File uploads.** A `form-data` file part names a path on the server's disk, so it is confined: readable only under the collection root, the user's home directory, the OS temp dir, or a directory the operator added. On top of that, any path component starting with `.` is refused — so `~/.ssh/id_rsa`, `.env` and `.aws` stay unreadable even though home is allowed. Relative paths resolve against the collection root.
 

@@ -117,6 +117,17 @@ describe('runtime variables are inserted once and never scanned', () => {
     expect(prepared.get('header')).toBe('key={{apiKey}}');
   });
 
+  it('wins inside an authored value too, and is still not scanned there', () => {
+    // `id` is in both tiers. The authored one must not be folded into `path`
+    // first, and the runtime one must not be expanded once it lands.
+    const prepared = prepareVariables(
+      map({ id: 'default', path: 'p-{{id}}', apiKey: 's3cret' }),
+      map({ id: '{{apiKey}}' }),
+    );
+
+    expect(prepared.get('path')).toBe('p-{{apiKey}}');
+  });
+
   it('wins over an authored variable of the same name', () => {
     const prepared = prepareVariables(map({ token: 'from-env' }), map({ token: 'from-script' }));
 

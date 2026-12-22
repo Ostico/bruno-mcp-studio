@@ -26,7 +26,7 @@ import { digestRetryHeader } from './auth-digest.js';
 import { createTokenCache, resolveOAuth2, type TokenCache } from './auth-oauth2.js';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { describeNetworkError } from './network-error.js';
-import { applyPreRequestVars } from './request-vars.js';
+import { environmentForScripts, postResponseVarsInScope, scopeVariables } from './request-vars.js';
 import { bruFileToYamlRequest, bruAuthToYamlAuth } from './bru-to-yaml.js';
 import type { ExecutionOptions } from './execution-options.js';
 import { type ParsedRequest } from './request-discovery.js';
@@ -208,9 +208,7 @@ async function runVerification(params: {
   // vars these values are JS EXPRESSIONS, evaluated in the sandbox with res
   // and bru in scope — which is why they travel with the sandbox job rather
   // than being folded into the interpolation map here.
-  const postResponseVars = (yaml.vars?.postResponse ?? [])
-    .filter((entry) => entry.disabled !== true)
-    .map((entry) => ({ name: entry.name, value: entry.value }));
+  const postResponseVars = postResponseVarsInScope(yaml, rootChain);
 
   // The gate is script OR assertions. Gating on the script alone meant a
   // request that declared assertions but no post-response script never invoked
@@ -223,6 +221,9 @@ async function runVerification(params: {
     return { tests: [] };
   }
 
+  const prepared = variableStore
+    ? variableStore.merge(baseVars)
+    : prepareVariables(baseVars, new Map());
   const scriptResult = await scriptRunner.runScript(testScript ?? '', response, {
     // Same budget the pre-request script gets. Omitting it here left the
     // post-response and tests scripts pinned to the runner's internal 5000ms
@@ -234,10 +235,8 @@ async function runVerification(params: {
     // pre-request script wrote into the store) so a post-response script can
     // read them via bru.getVar, and so a declared assertion's `{{var}}`
     // operand resolves against the same map the URL was built from.
-    variables: Object.fromEntries(
-      variableStore ? variableStore.merge(baseVars) : prepareVariables(baseVars, new Map()),
-    ),
-    envVariables: Object.fromEntries(envVars),
+    variables: Object.fromEntries(prepared),
+    envVariables: environmentForScripts(envVars, prepared),
     assertions,
     postResponseVars,
   });
@@ -328,6 +327,7 @@ async function executeSingleRequest(
   rootChain?: RootChain,
   tokenCache: TokenCache = createTokenCache(),
   websocketOptions?: WebsocketRunOptions,
+  row?: Record<string, string>,
 ): Promise<RequestExecutionResult> {
   // The result for a request whose intended oauth2 credential could not be obtained.
   //
@@ -361,6 +361,7 @@ async function executeSingleRequest(
       + 'file never asked for — against an endpoint that permits anonymous access it would '
       + 'pass, proving only that anonymous access works. Set the auth type to "none" if the '
       + 'unauthenticated case is what you meant to test.',
+    ...(rootChain?.unapplied.length ? { warnings: rootChain.unapplied } : {}),
   });
 
   // A pre-request script that threw must stop a transport request the same way it
@@ -394,7 +395,7 @@ async function executeSingleRequest(
       // The same variable and oauth2 preparation the HTTP path does, in the same
       // order, because the transport substitutes into a target and a message the
       // same way a URL and a body are substituted into.
-      const grpcBase = applyPreRequestVars(vars, yaml.vars);
+      const grpcBase = scopeVariables(vars, yaml, rootChain, row);
       const grpcVars = variableStore
         ? variableStore.merge(grpcBase)
         : prepareVariables(grpcBase, new Map());
@@ -439,16 +440,15 @@ async function executeSingleRequest(
         rootChain,
         scriptRunner,
         variableStore,
-        // The post-script set, so a post-response script and an assertion read the
-        // variables a pre-request script wrote rather than the stale ones.
-        baseVars: pre.vars,
+        // Unprepared, not pre.vars: preparing twice would expand captured text.
+        baseVars: grpcBase,
         envVars: vars,
         extraWarnings: grpcWarnings,
       });
     }
 
     if (yaml.websocket) {
-      const wsBase = applyPreRequestVars(vars, yaml.vars);
+      const wsBase = scopeVariables(vars, yaml, rootChain, row);
       const wsVars = variableStore
         ? variableStore.merge(wsBase)
         : prepareVariables(wsBase, new Map());
@@ -488,7 +488,7 @@ async function executeSingleRequest(
         rootChain,
         scriptRunner,
         variableStore,
-        baseVars: pre.vars,
+        baseVars: wsBase,
         envVars: vars,
         extraWarnings: pre.warnings,
       });
@@ -507,11 +507,9 @@ async function executeSingleRequest(
     };
   }
 
-  // `vars:pre-request` sits between the environment and the runtime store, which
-  // is where upstream puts it: collection < env < folder < REQUEST < oauth2 <
-  // runtime < process.env. So a request var overrides the environment, and
-  // anything bru.setVar wrote still overrides the request var.
-  const baseVars = applyPreRequestVars(vars, yaml.vars);
+  // Every authored layer, below the runtime store: a request var overrides the
+  // environment, and anything bru.setVar wrote still overrides the request var.
+  const baseVars = scopeVariables(vars, yaml, rootChain, row);
 
   // Merge env + request vars with runtime vars (runtime takes precedence)
   // Not baseVars as it stands when there is no store: authored values still have
@@ -566,7 +564,7 @@ async function executeSingleRequest(
       // the runtime store are merged in above. That is what bru.getEnvVar must
       // answer from, and why it is a separate seed rather than a second name for
       // the merged set.
-      envVariables: Object.fromEntries(vars),
+      envVariables: environmentForScripts(vars, effectiveVars),
     });
 
     // Feed variables the script set into the store FIRST, so they are visible
@@ -664,6 +662,7 @@ async function executeSingleRequest(
       duration_ms: 0,
       tests: [],
       error: preScriptError,
+      ...(authWarnings?.length ? { warnings: authWarnings } : {}),
     };
   }
 
@@ -681,6 +680,7 @@ async function executeSingleRequest(
         'SSRF blocked: ' +
         urlCheck.reason +
         (urlCheck.allowlistOverridable ? '. ' + ssrfRemediation() : ''),
+      ...(authWarnings?.length ? { warnings: authWarnings } : {}),
     };
   }
 
@@ -953,6 +953,7 @@ async function executeSingleRequest(
       duration_ms: durationMs,
       tests: [],
       error: describeNetworkError(error, { url: shownUrl, timeoutMs, elapsedMs: durationMs }),
+      ...(authWarnings?.length ? { warnings: authWarnings } : {}),
     };
   } finally {
     // The response body is fully materialised by wrapFetchResponse above, so
@@ -1020,13 +1021,14 @@ export class RequestExecutor {
       store: VariableStore,
       jar: ReturnType<typeof createRunCookieJar> | undefined,
       tokenCache: TokenCache,
+      row?: Record<string, string>,
     ): Promise<RequestExecutionResult> => {
       const release = await slots.acquire();
       try {
         return applyHeaderCapture(
           await executeSingleRequest(
             req.yaml, vars, scriptRunner, store, bodyCapture, collectionPath,
-            jar, await rootLoader.forRequest(req.filePath), tokenCache, options?.websocket,
+            jar, await rootLoader.forRequest(req.filePath), tokenCache, options?.websocket, row,
           ),
           headerCapture,
         );
@@ -1144,7 +1146,7 @@ export class RequestExecutor {
           return located(skippedRequestResult(req));
         }
         try {
-          const result = located(await runOne(req, vars, store, jar, tokenCache));
+          const result = located(await runOne(req, vars, store, jar, tokenCache, group.row));
           recordBail(result, group.index);
           return result;
         } catch (reason) {

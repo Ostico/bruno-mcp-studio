@@ -31,14 +31,18 @@ import { substitute } from './env-loader.js';
  * pass. So an authored `Bearer {{token}}` picks up a captured token, while a
  * captured value carrying a placeholder is inserted as text and stops there.
  *
- * Precedence is unchanged: a runtime variable wins over an authored one of the
- * same name.
+ * A runtime variable wins over an authored one of the same name, also inside
+ * another authored value. Such a name is therefore withheld from the first pass:
+ * folded in there, the authored value would already have replaced the
+ * placeholder the runtime value belongs in.
  */
 export function prepareVariables(
   authored: Map<string, string>,
   runtime: Map<string, string>,
 ): Map<string, string> {
-  const authoredValues = Object.fromEntries(authored);
+  const authoredValues = Object.fromEntries(
+    Array.from(authored).filter(([name]) => !runtime.has(name)),
+  );
   const prepared = new Map<string, string>();
 
   for (const [name, value] of authored) {

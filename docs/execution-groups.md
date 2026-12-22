@@ -178,6 +178,10 @@ Precedence, weakest first:
 2. the group's `environment` (replacing the run's) and `variables` (merged over the run's),
 3. a data row's columns (see below), which win over both.
 
+Variables declared in the collection sit around those: a collection variable is weaker than
+all three, while folder and request variables are stronger than the first two and weaker than
+a data row.
+
 A group's `environment` replaces rather than merges, because an environment is a named set
 that only makes sense whole. Its `variables` merge key by key over the run's, so a group can
 override one value without restating the rest.

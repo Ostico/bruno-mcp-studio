@@ -19,7 +19,11 @@ function req(auth: YamlAuth | undefined, headers: YamlHeader[] = []): YamlReques
 }
 
 function chain(partial: Partial<RootChain>): RootChain {
-  return { headers: [], auth: undefined, unapplied: [], ...partial };
+  return {
+    headers: [], auth: undefined, unapplied: [],
+    collectionVars: [], folderVars: [], postResponseVars: [], dotEnv: {},
+    ...partial,
+  };
 }
 
 const noVars = new Map<string, string>();
@@ -185,19 +189,19 @@ describe('auth: inherit', () => {
   });
 });
 
-describe('settings a root declares but that are not applied', () => {
+describe('root settings that could not be applied', () => {
   it('reports them as warnings, ahead of the warnings they explain', async () => {
     const { warnings } = await buildFetchOptions(
       req(undefined),
       noVars,
       undefined,
       chain({
-        unapplied: ['collection.bru declares a pre-request script, which is not applied to requests yet'],
+        unapplied: ['collection.bru could not be parsed, so its settings were skipped: bad token'],
         headers: [{ name: 'X-A', value: '{{from_root_vars}}' }],
       }),
     );
 
-    expect(warnings?.[0]).toContain('declares a pre-request script');
+    expect(warnings?.[0]).toContain('collection.bru could not be parsed');
     // The unresolved placeholder comes after, because the note above explains it.
     expect(warnings?.join(' ')).toContain('from_root_vars');
   });

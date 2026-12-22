@@ -32,6 +32,7 @@ import type { RootChain } from './collection-roots.js';
 import type { ScriptRunner } from './sandbox-host.js';
 import type { VariableStore } from './variable-store.js';
 import { mergePreRequest, ownPreRequestScript } from './script-merge.js';
+import { environmentForScripts } from './request-vars.js';
 import { scriptTimeoutMs } from './script-timeout.js';
 
 /** How the transport is named in results, and what `req.getMethod()` reports. */
@@ -98,7 +99,10 @@ export async function runTransportPreRequest(
   } = input;
 
   const preScript = mergePreRequest(rootChain?.scripts ?? [], ownPreRequestScript(yaml));
-  if (!preScript) return { vars, warnings: [] };
+  // Said here because both transports pass through, script or not: neither
+  // reads the root chain's own notes, so a root that was skipped went unreported.
+  const warnings = [...(rootChain?.unapplied ?? [])];
+  if (!preScript) return { vars, warnings };
 
   const mockReqData: MockRequestData = {
     url,
@@ -121,10 +125,8 @@ export async function runTransportPreRequest(
     // from. A transport request's script gets it for the same reason an HTTP
     // one does: the question "was this configured" is asked in a negative
     // control more often than anywhere else.
-    envVariables: Object.fromEntries(envVars),
+    envVariables: environmentForScripts(envVars, vars),
   });
-
-  const warnings: string[] = [];
 
   // Into the store first, so the value is visible both to later requests and —
   // via the re-derivation below — to this request's own placeholders.
