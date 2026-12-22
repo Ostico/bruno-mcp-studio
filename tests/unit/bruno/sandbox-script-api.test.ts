@@ -306,7 +306,7 @@ describe('req.getHost, getPath and getQueryString agree with URL', () => {
     'https://api.test/a/%2e%2e/b', 'https://api.test/a b?q=a b&r="x"', "https://api.test/it's?q=it's",
     'https://api.test/caffè/日本?q=è', 'https://api.test?x=1', 'https://api.test/#only', 'https://api.test/a?',
     'http://[::1]:3000/x', 'http://127.0.0.1:9/x', 'ws://feed.test:80/room', 'wss://feed.test:8443/room?a=1',
-    'https://api.test/a//b', 'https://api.test/{x}|y^z`', 'https://api.test/..//../a', 'https://api.test/a?b?c=/d',
+    'https://api.test/a//b', 'https://api.test/{x}|yz`', 'https://api.test/..//../a', 'https://api.test/a?b?c=/d',
     'https://api.test:0443/a', 'https:\\\\api.test\\a\\b', '  https://api.test/trim  ', 'https://api.test/<a>?<b>',
     'https://api.test/a\tb?c\nd\u0001', 'https://{{host}}/a',
   ];
@@ -315,6 +315,11 @@ describe('req.getHost, getPath and getQueryString agree with URL', () => {
     const expected = new URL(url);
     expect(await ask('[req.getHost(), req.getPath(), req.getQueryString()]', seeded, { ...request, url }))
       .toEqual([expected.host, expected.pathname, expected.search.slice(1)]);
+  });
+
+  // Not compared with URL: Node 22 leaves this character alone, Node 24 escapes it.
+  it('escapes ^ in a path, as the URL standard now does', async () => {
+    expect(await ask('req.getPath()', seeded, { ...request, url: 'https://api.test/a^b' })).toBe('/a%5Eb');
   });
 
   it.each(['', '/relative/path', '{{base}}/a', 'https://', 'not a url', 'http://a.test:99999/x'])('%j has no parts', async (url) => {
