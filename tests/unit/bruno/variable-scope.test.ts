@@ -25,7 +25,7 @@ const ROW: DataRow = {
   m: [[1, 2], [3, 4]],
   tags: ['x'],
   none: {},
-  odd: { '1.5': 'decimal', '-1': 'negative', 'a.b': 1, 'q"q': 2, 'back\\slash': 3 },
+  odd: { '1.5': 'decimal', '1.25': 'two places', '-1': 'negative', 'a.b': 1, 'q"q': 2, 'back\\slash': 3 },
   dotted: { 'b.c': 'one key', b: { c: 'two keys' } },
 };
 
@@ -36,7 +36,7 @@ describe('a path into a data row', () => {
     'a[0].b.1', 'a.0.b[1]', 'm[0].1', 'm.0[1]', 'm[1]', 'tags.length', 'none', 'dotted.b.c',
     'odd["a.b"]', 'odd["q\\"q"]', 'odd["back\\\\slash"]', 'odd["back\\slash"]', '[[', 'user[]',
     'user.missing', 'tags[4]', 'tags[4].x', 'user.gone.x', 'user..name', '.user', 'user.', 'nobody.name',
-    'odd[1.5]', 'odd[-1]', 'user[', 'user]', 'user[name', '[0]', 'user[[name]]',
+    'odd[1.5]', 'odd[1.25]', 'odd[-1]', 'user[', 'user]', 'user[name', '[0]', 'user[[name]]',
   ])('{{%s}} becomes what Bruno makes of it, directly and through a variable', (path) => {
     const template = `<{{${path}}}>`;
     const expected = interpolate(template, ROW);
@@ -82,10 +82,10 @@ describe('a path into a data row', () => {
   it('is gone once a script sets the variable it starts from', () => {
     const store = new VariableStore();
     store.set('user', 'bob');
-    const vars = prepare(ROW, { alias: '{{user.name}}' }, store);
+    const vars = prepare(ROW, { alias: '{{user.name}} {{user.length}}' }, store);
 
     expect(substitute('{{user}} {{user.name}} {{alias}}', vars))
-      .toBe('bob {{user.name}} {{user.name}}');
+      .toBe('bob {{user.name}} {{user.name}} {{user.length}}');
   });
 
   it('yields to a variable a script named exactly like the path, through a variable too', () => {

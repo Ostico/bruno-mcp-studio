@@ -118,7 +118,7 @@ export function postResponseVarsInScope(
 }
 
 /**
- * The assertions to evaluate for one request, each with the values its paths lead to.
+ * The assertions to evaluate for one request, each with the values its placeholders stand for.
  *
  * One the author switched off is dropped here rather than carried with a flag, so
  * nothing downstream can evaluate or report it.
@@ -129,16 +129,13 @@ export function assertionsInScope(
 ): SandboxAssertion[] {
   return (request.assert ?? [])
     .filter((assertion) => assertion.disabled !== true)
-    .map(({ name, value }) => {
-      // `has` knows exact names only, and those cross to the sandbox by themselves.
-      const paths = Array.from(value.matchAll(/\{\{([^}]+)\}\}/g), ([, path]) => path!)
-        .filter((path) => !prepared.has(path))
-        .flatMap((path) => {
-          const found = prepared.get(path);
-          return found === undefined ? [] : [[path, found] as const];
-        });
-      return { name, value, ...(paths.length > 0 ? { paths: Object.fromEntries(paths) } : {}) };
-    });
+    .map(({ name, value }) => ({
+      name,
+      value,
+      placeholders: Object.fromEntries(
+        Array.from(value.matchAll(/\{\{([^}]+)\}\}/g), ([, path]) => [path!, prepared.get(path!)]),
+      ),
+    }));
 }
 
 /**

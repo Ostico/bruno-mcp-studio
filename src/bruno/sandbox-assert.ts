@@ -96,7 +96,7 @@ export function planAssertion(
 ): AssertionPlan {
   const { operator, operand } = parseAssertionOperator(assertion.value);
   const chain = chainForOperator(operator);
-  const scope = assertion.paths ? { ...variables, ...assertion.paths } : variables;
+  const scope = { ...variables, ...assertion.placeholders };
   const resolve = (raw: string): string => interpolateOperand(raw, scope);
 
   // Split and strip the operand as the AUTHOR wrote it, then interpolate each
