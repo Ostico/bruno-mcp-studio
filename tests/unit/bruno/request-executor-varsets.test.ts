@@ -23,6 +23,7 @@ import { RequestExecutor } from '../../../src/bruno/request-executor';
 // Opts out of the forking default: this lane has no built dist/ worker to fork.
 import { TestRunner } from '../../../src/bruno/test-runner';
 import {
+  postResponseVarsInScope,
   scopeVariables,
   bruVarSetsToYamlVars,
 } from '../../../src/bruno/request-vars';
@@ -352,6 +353,25 @@ describe('scopeVariables — a request\'s own vars over the environment', () => 
 
   it('skips a disabled entry entirely', () => {
     expect(scoped({}, [{ name: 'skipped', value: 'v', disabled: true }]).has('skipped')).toBe(false);
+  });
+
+  it('leaves a variable naming itself as written when no layer below defines it', () => {
+    // The placeholder has to survive for the unresolved-variable warning to name it.
+    expect(scoped({}, [{ name: 'host', value: '{{host}}/v2' }]).get('host')).toBe('{{host}}/v2');
+  });
+});
+
+describe('postResponseVarsInScope without any collection or folder root', () => {
+  const request = (vars?: YamlRequest['vars']): YamlRequest =>
+    ({ info: { name: 'r', type: 'http' }, vars }) as YamlRequest;
+
+  it('returns the request\'s own entries and nothing else', () => {
+    expect(postResponseVarsInScope(request({ postResponse: [{ name: 'id', value: 'res.body.id' }] })))
+      .toEqual([{ name: 'id', value: 'res.body.id' }]);
+  });
+
+  it('returns nothing when the request has none either', () => {
+    expect(postResponseVarsInScope(request())).toEqual([]);
   });
 });
 

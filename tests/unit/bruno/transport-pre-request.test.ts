@@ -16,6 +16,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
 import { TestRunner } from '../../../src/bruno/test-runner';
+import { runTransportPreRequest } from '../../../src/bruno/transport-pre-request';
 import { executeGrpcRequest } from '../../../src/bruno/grpc-transport';
 import { executeWebsocketRequest } from '../../../src/bruno/ws-transport';
 
@@ -334,5 +335,26 @@ describe('what a transport request reports and exposes', () => {
     expect(result.groups[0].results[0].warnings).toEqual([
       expect.stringContaining('opencollection.yml could not be parsed'),
     ]);
+  });
+});
+
+describe('a transport request with no script and no collection or folder root', () => {
+  it('keeps its variables, warns about nothing and never starts the script runner', async () => {
+    const scriptRunner = { runPreRequestScript: jest.fn() };
+    const vars = new Map([['room', 'lobby']]);
+
+    const outcome = await runTransportPreRequest({
+      yaml: { info: { name: 'Socket', type: 'websocket' } },
+      scriptRunner,
+      baseVars: vars,
+      vars,
+      envVars: new Map(),
+      label: 'WS',
+      url: 'ws://feed.test/lobby',
+      headers: {},
+    } as unknown as Parameters<typeof runTransportPreRequest>[0]);
+
+    expect(outcome).toEqual({ vars, warnings: [] });
+    expect(scriptRunner.runPreRequestScript).not.toHaveBeenCalled();
   });
 });

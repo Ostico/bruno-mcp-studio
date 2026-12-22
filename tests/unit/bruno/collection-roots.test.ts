@@ -217,6 +217,8 @@ tests {
     const chain = await loader.forRequest('/c/Request.yml');
 
     expect(chain.unapplied).toEqual([]);
+    expect(chain.collectionVars).toEqual([]);
+    expect(chain.postResponseVars).toEqual([]);
   });
 
   it('survives a root file that will not parse, and says why', async () => {

@@ -170,6 +170,21 @@ describe('the websocket bounds a caller can set', () => {
   });
 });
 
+describe('the run-level variables a caller can pass', () => {
+  it('accepts a string, a number and a boolean, unchanged', () => {
+    const supplied = { token: 'abc', retries: 3, verbose: false };
+    expect(inputSchema.variables!.parse(supplied)).toEqual(supplied);
+  });
+
+  it.each([
+    ['an object', { nested: true }],
+    ['a list', ['a']],
+    ['null', null],
+  ])('rejects %s as a value', (_kind, value) => {
+    expect(inputSchema.variables!.safeParse({ token: value }).success).toBe(false);
+  });
+});
+
 describe('the bounds reach the executor', () => {
   it('hands the whole object through unchanged', async () => {
     const websocket = { maxMessages: 2, includePayloads: true };
