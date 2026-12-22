@@ -1,0 +1,111 @@
+/**
+ * Reading a nested value of a JSON data row by its path.
+ *
+ * Bruno's own `interpolate` is the oracle: under `bru run` it is handed the parsed
+ * row, so whatever it inserts for a placeholder is what has to go out here.
+ */
+import { interpolate } from '@usebruno/common';
+import { findUnresolvedPlaceholders, substitute } from '../../../src/bruno/env-loader.js';
+import { scopeVariables } from '../../../src/bruno/request-vars.js';
+import { VariableStore } from '../../../src/bruno/variable-store.js';
+import { VariableScope, type DataRow } from '../../../src/bruno/variable-scope.js';
+import type { YamlRequest } from '../../../src/bruno/types.js';
+
+const REQUEST = { info: { name: 'r', type: 'http' } } as YamlRequest;
+
+const prepare = (
+  row: DataRow,
+  environment: Record<string, string> = {},
+  store = new VariableStore(),
+) => store.merge(scopeVariables(new Map(Object.entries(environment)), REQUEST, undefined, row));
+
+const ROW: DataRow = {
+  user: { name: 'alice', 'first name': 'A', tags: ['a', { id: 2 }], gone: null, on: false },
+  a: [{ b: [1, 2] }],
+  m: [[1, 2], [3, 4]],
+  tags: ['x'],
+  none: {},
+  odd: { 'a.b': 1, 'q"q': 2, 'back\\slash': 3 },
+  dotted: { 'b.c': 'one key', b: { c: 'two keys' } },
+};
+
+describe('a path into a data row', () => {
+  it.each([
+    'user', 'user.name', 'user.tags', 'user.tags[0]', 'user.tags.0', 'user.tags[1].id',
+    'user.gone', 'user.on', 'user["name"]', "user['first name']", 'user[name]',
+    'a[0].b.1', 'a.0.b[1]', 'm[0].1', 'm.0[1]', 'm[1]', 'tags.length', 'none', 'dotted.b.c',
+    'odd["a.b"]', 'odd["q\\"q"]', 'odd["back\\\\slash"]', 'odd["back\\slash"]', '[[', 'user[]',
+    'user.missing', 'tags[4]', 'tags[4].x', 'user.gone.x', 'user..name', '.user', 'user.', 'nobody.name',
+  ])('{{%s}} becomes what Bruno makes of it, directly and through a variable', (path) => {
+    const template = `<{{${path}}}>`;
+    const expected = interpolate(template, ROW);
+    const vars = prepare(ROW, { alias: `{{${path}}}` });
+
+    expect(substitute(template, vars)).toBe(expected);
+    expect(substitute('<{{alias}}>', vars)).toBe(expected);
+    expect(findUnresolvedPlaceholders(template, vars)).toEqual(expected === template ? [path] : []);
+  });
+
+  it('never reaches what a value inherits', () => {
+    const vars = prepare(ROW);
+
+    expect(substitute('{{user.constructor}}', vars)).toBe('{{user.constructor}}');
+  });
+
+  it('yields to a variable of any layer named exactly like the path', () => {
+    const environment = { 'user.name': 'flat' };
+
+    expect(substitute('{{user.name}}', prepare(ROW, environment)))
+      .toBe(interpolate('{{user.name}}', { ...environment, ...ROW }));
+  });
+
+  it('expands a variable inside a nested value, wherever it is read from', () => {
+    const row: DataRow = { user: { url: '{{host}}/me' } };
+    const environment = { host: 'api', alias: '{{user.url}}' };
+    const vars = prepare(row, environment);
+
+    for (const template of ['{{user}}', '{{user.url}}', '{{alias}}']) {
+      expect(substitute(template, vars)).toBe(interpolate(template, { ...environment, ...row }));
+    }
+  });
+
+  it('generates a value once for the row, its paths and what refers to them', () => {
+    const vars = prepare({ user: { id: '{{$guid}}' } }, { alias: '{{user.id}}' });
+    const id = substitute('{{user.id}}', vars);
+
+    expect(id).toMatch(/^[0-9a-f-]{36}$/);
+    expect(substitute('{{user}}', vars)).toBe(`{"id":"${id}"}`);
+    expect(substitute('{{alias}}', vars)).toBe(id);
+  });
+
+  it('is gone once a script sets the variable it starts from', () => {
+    const store = new VariableStore();
+    store.set('user', 'bob');
+    const vars = prepare(ROW, { alias: '{{user.name}}' }, store);
+
+    expect(substitute('{{user}} {{user.name}} {{alias}}', vars))
+      .toBe('bob {{user.name}} {{user.name}}');
+  });
+
+  it('inserts a value captured at run time as text, never as a template', () => {
+    const store = new VariableStore();
+    store.set('captured', '{{secret}}');
+    const vars = prepare({ user: { note: '{{captured}}' } }, { secret: 's3cret' }, store);
+
+    expect(substitute('{{user.note}} {{user}}', vars)).toBe('{{secret}} {"note":"{{secret}}"}');
+  });
+});
+
+describe('VariableScope', () => {
+  it('holds a nested value as its JSON, until a plain one takes the name', () => {
+    const scope = new VariableScope();
+    scope.setNested('user', { name: 'alice' });
+
+    expect([scope.get('user'), scope.get('user.name')]).toEqual(['{"name":"alice"}', 'alice']);
+
+    scope.set('user', 'bob');
+
+    expect([scope.get('user'), scope.get('user.name')]).toEqual(['bob', undefined]);
+    expect(scope.nestedValues.size).toBe(0);
+  });
+});

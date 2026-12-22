@@ -195,7 +195,10 @@ distinguishable.
 
 The first line of a CSV names the columns. A file named `.json` is a list of objects, one per
 row: `[{"user": {"name": "alice"}, "id": 7}]`. Every value reaches a request as text, so
-`{{id}}` is `7`, `{{user}}` is the object's JSON and `{{user.name}}` is `alice`.
+`{{id}}` is `7`, `{{user}}` is the object's JSON and `{{user.name}}` is `alice`. A path is written
+as in Bruno: `tags[0]`, `tags.0`, `tags.length`. A script gets the same text from `bru.getVar('id')` and
+`bru.getVar('user')`, where a path is not a name. Quote an
+id longer than 15 digits: JSON numbers lose the digits beyond that, here and under `bru run`.
 
 Rows may be given on the run or on a group, and `data` and `dataFile` are mutually
 exclusive at each level. A group that has its own rows uses them *instead of* the run's, not

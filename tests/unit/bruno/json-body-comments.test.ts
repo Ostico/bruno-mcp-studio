@@ -13,6 +13,7 @@
  * rather than after it.
  */
 
+import { describeJsonSyntaxError } from '../../../src/bruno/json-body';
 import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
 import { buildFetchOptions } from '../../../src/bruno/request-executor';
 
@@ -212,5 +213,12 @@ describe('comments come out of a graphql variables block', () => {
     await expect(send(graphqlYml('{\n  // a note\n  "id" 7\n}'))).rejects.toThrow(
       /Failed to parse GraphQL variables/,
     );
+  });
+});
+
+describe('the syntax error reported for a request body', () => {
+  it('is none for a comment, and is one for a trailing comma', () => {
+    expect(describeJsonSyntaxError('{"a": 1 /* note */}')).toBeUndefined();
+    expect(describeJsonSyntaxError('{"a": 1,}')).toContain('at offset 8');
   });
 });

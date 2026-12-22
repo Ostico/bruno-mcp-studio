@@ -1,11 +1,8 @@
 /**
- * The JSON reader for data rows.
+ * The JSON reader for data rows: which files are rows, and what a refusal says.
  *
- * Values reach a request as text, so what is asserted is the text Bruno's own
- * interpolation would insert: `bru run --json-file-path` hands it the parsed row,
- * and it stringifies an object, prints null and follows a path into a nested value.
+ * How a nested value is read from a row is in `variable-scope.test.ts`.
  */
-import { interpolate } from '@usebruno/common';
 import { parseJsonRows } from '../../../src/bruno/json-rows.js';
 
 const messageOf = (text: string): string => {
@@ -26,21 +23,10 @@ describe('reading rows from JSON', () => {
       ]);
   });
 
-  it('inserts what Bruno inserts for every way of naming a nested value', () => {
-    const row = { user: { name: 'alice', tags: ['a', { id: 2 }] }, list: [1, 2], none: {} };
-    const [read] = parseJsonRows(JSON.stringify([row]));
-
-    for (const name of [
-      'user', 'user.name', 'user.tags', 'user.tags[0]', 'user.tags.0',
-      'user.tags[1].id', 'user.tags.1.id', 'list', 'list[1]', 'none',
-    ]) {
-      expect([name, read![name]]).toEqual([name, interpolate(`{{${name}}}`, row)]);
-    }
-  });
-
-  it('lets a column spelled like a path win over the path, whichever comes first', () => {
-    expect(parseJsonRows('[{"a.b":"column","a":{"b":"nested"}}]')[0]!['a.b']).toBe('column');
-    expect(parseJsonRows('[{"a":{"b":"nested"},"a.b":"column"}]')[0]!['a.b']).toBe('column');
+  it('keeps an object and a list as they are, for their paths to be read', () => {
+    expect(parseJsonRows('[{"user":{"name":"alice"},"tags":["a",1]}]')).toEqual([
+      { user: { name: 'alice' }, tags: ['a', 1] },
+    ]);
   });
 
   it('keeps a column named __proto__ as a column', () => {
@@ -93,6 +79,18 @@ describe('refusing what is not a list of rows', () => {
     const message = messageOf(`[{"a":"1"},${row}]`);
 
     expect(message).toContain(`row 2 is ${kind}, not an object`);
+    expect(message).not.toContain('hunter2');
+  });
+
+  it.each([
+    ['" user "', 'whitespace'],
+    ['""', 'empty'],
+    ['"a}b"', 'brace'],
+  ])('refuses the name %s, which no placeholder could reach', (name, fault) => {
+    const message = messageOf(`[{"a":"1"},{${name}:"hunter2"}]`);
+
+    expect(message).toContain('row 2');
+    expect(message).toContain(fault);
     expect(message).not.toContain('hunter2');
   });
 });

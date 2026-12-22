@@ -1,0 +1,74 @@
+/**
+ * The variables of one request, by name, able to answer for a path into a data row.
+ *
+ * A JSON data row can hold an object or a list. Bruno keeps those as values and
+ * resolves `{{user.name}}` by walking them, so the walk is done here too, when a
+ * placeholder is looked up. Writing every path out as a variable of its own would
+ * miss the spellings nobody listed (`a[0].b.1`, `tags.length`), override a variable
+ * literally named `user.name`, and fill the map with hundreds of entries.
+ */
+
+/** One iteration's values. Scalars are text already; an object or a list is kept whole. */
+export type DataRow = Record<string, string | object>;
+
+/** The row as plain variables: an object or a list is its JSON, as Bruno inserts it. */
+export function rowAsText(row: DataRow): Record<string, string> {
+  return Object.fromEntries(Object.entries(row).map(([name, value]) => [name, asText(value)]));
+}
+
+export function asText(value: unknown): string {
+  return typeof value === 'object' ? JSON.stringify(value) : String(value);
+}
+
+/**
+ * The keys a path is made of, split as lodash's `get` does, which is what Bruno
+ * looks a placeholder up with: `.key`, `[0]`, `["key"]`, and an empty key where
+ * two separators meet.
+ */
+function pathKeys(path: string): string[] {
+  const segment = /[^.[\]]+|\[(["'])((?:(?!\1)[^\\]|\\.)*?)\1\]|(?=(?:\.|\[\])(?:\.|\[\]|$))/g;
+  const keys = Array.from(path.matchAll(segment), ([whole, quote, quoted]) =>
+    (quote ? quoted!.replace(/\\(\\)?/g, '$1') : whole));
+  return path.startsWith('.') ? ['', ...keys] : keys;
+}
+
+export class VariableScope extends Map<string, string> {
+  private readonly nested = new Map<string, object>();
+
+  /** `expand` resolves the placeholders inside a nested value once it is read. */
+  constructor(private readonly expand: (text: string) => string = (text) => text) {
+    super();
+  }
+
+  /** The variables that hold an object or a list, by name. */
+  get nestedValues(): ReadonlyMap<string, object> {
+    return this.nested;
+  }
+
+  setNested(name: string, value: object): void {
+    super.set(name, this.expand(asText(value)));
+    this.nested.set(name, value);
+  }
+
+  /** A plain value replaces a nested one whole: its paths go with it. */
+  override set(name: string, value: string): this {
+    this.nested.delete(name);
+    return super.set(name, value);
+  }
+
+  /** An exact name first, as upstream does, then a path into a nested value. */
+  override get(name: string): string | undefined {
+    return super.get(name) ?? this.readPath(name);
+  }
+
+  private readPath(path: string): string | undefined {
+    const [root, ...keys] = pathKeys(path);
+    let value: unknown = this.nested.get(root!);
+    for (const key of keys) {
+      // Own properties only: `length` is one, `constructor` is not.
+      if (!Object.hasOwn(Object(value), key)) return undefined;
+      value = (value as Record<string, unknown>)[key];
+    }
+    return value === undefined ? undefined : this.expand(asText(value));
+  }
+}

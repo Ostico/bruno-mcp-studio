@@ -10,6 +10,7 @@ import {
 import { validateUrl, ssrfRemediation } from './url-validator.js';
 import { VariableStore } from './variable-store.js';
 import { prepareVariables } from './variable-preparation.js';
+import type { DataRow } from './variable-scope.js';
 import {
   authoredPreRequestVarNames,
   collectCapturedVariables,
@@ -327,7 +328,7 @@ async function executeSingleRequest(
   rootChain?: RootChain,
   tokenCache: TokenCache = createTokenCache(),
   websocketOptions?: WebsocketRunOptions,
-  row?: Record<string, string>,
+  row?: DataRow,
 ): Promise<RequestExecutionResult> {
   // The result for a request whose intended oauth2 credential could not be obtained.
   //
@@ -1021,7 +1022,7 @@ export class RequestExecutor {
       store: VariableStore,
       jar: ReturnType<typeof createRunCookieJar> | undefined,
       tokenCache: TokenCache,
-      row?: Record<string, string>,
+      row?: DataRow,
     ): Promise<RequestExecutionResult> => {
       const release = await slots.acquire();
       try {

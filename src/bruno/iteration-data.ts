@@ -18,6 +18,7 @@ import { extname, isAbsolute, join, resolve } from 'node:path';
 import { parseCsvRows } from './csv-parser.js';
 import { parseJsonRows } from './json-rows.js';
 import { validatePath } from './path-validator.js';
+import type { DataRow } from './variable-scope.js';
 
 /**
  * Ceiling on rows in one run, whether they came from a file or from the call.
@@ -48,7 +49,7 @@ export const MAX_ITERATION_ROWS = 1000;
 export async function readDataFile(
   reference: string,
   collectionPath: string,
-): Promise<Record<string, string>[]> {
+): Promise<DataRow[]> {
   const target = isAbsolute(reference) ? reference : resolve(join(collectionPath, reference));
   const check = validatePath(target, collectionPath);
   if (!check.valid) {
@@ -93,10 +94,10 @@ export async function readDataFile(
  * obviously right than the others.
  */
 export async function resolveRows(
-  scope: { data?: Record<string, string>[]; dataFile?: string },
+  scope: { data?: DataRow[]; dataFile?: string },
   collectionPath: string,
   label: string,
-): Promise<Record<string, string>[] | undefined> {
+): Promise<DataRow[] | undefined> {
   if (scope.data !== undefined && scope.dataFile !== undefined) {
     throw new Error(
       `${label} gives both \`data\` and \`dataFile\`. Pass one: rows from two sources `

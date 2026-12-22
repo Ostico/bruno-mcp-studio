@@ -34,7 +34,7 @@ export interface NormalizedOverrides {
  * placeholder pattern is `\{\{([^}]+)\}\}`, so a name containing `}` cannot be
  * referenced, and one containing `{` cannot be written as a placeholder either.
  */
-function nameFault(name: string): string | null {
+export function nameFault(name: string): string | null {
   if (name.length === 0) {
     return 'name is empty';
   }

@@ -1,12 +1,8 @@
 /**
  * A JSON reader for data rows: a list of objects, one per iteration.
  *
- * A row reaches a request as text, so every value is turned into the text
- * Bruno's interpolation would insert for it under `bru run --json-file-path`:
- * `7`, `true`, `null`, and the JSON of an object or a list. A nested value is
- * also reachable by its path, `{{user.name}}` or `{{tags[0]}}`, because upstream
- * looks a placeholder up that way in the parsed row. Rows here are flat maps, so
- * the paths are written out as columns of their own.
+ * A scalar becomes the text Bruno's interpolation inserts for it: `7`, `true`,
+ * `null`. An object or a list is kept, so `{{user.name}}` can be read from it.
  *
  * Refusals carry positions and kinds, never content: a row holds the credentials
  * the run is about, and the message `JSON.parse` throws quotes the text around
@@ -15,6 +11,8 @@
 import { printParseErrorCode } from 'jsonc-parser';
 import { BOM } from './csv-parser.js';
 import { firstJsonSyntaxError } from './json-body.js';
+import { nameFault } from './runtime-variables.js';
+import { asText, type DataRow } from './variable-scope.js';
 
 function kindOf(value: unknown): string {
   if (value === null) return 'null';
@@ -25,6 +23,7 @@ function kindOf(value: unknown): string {
 function syntaxError(text: string): Error {
   // Comments count as errors, as they do for the `JSON.parse` that refused the text.
   const first = firstJsonSyntaxError(text, { disallowComments: true });
+  // Only if the two parsers ever disagree.
   if (first === undefined) {
     return new Error('the file is not valid JSON.');
   }
@@ -36,40 +35,8 @@ function syntaxError(text: string): Error {
   );
 }
 
-/** Every path below `value`, with list positions written both as `[0]` and as `.0`. */
-function* nestedPaths(
-  bracketed: string,
-  dotted: string,
-  value: unknown,
-): Generator<[string, string]> {
-  if (typeof value !== 'object' || value === null) return;
-  for (const [key, child] of Object.entries(value)) {
-    const inBrackets = Array.isArray(value) ? `${bracketed}[${key}]` : `${bracketed}.${key}`;
-    const inDots = `${dotted}.${key}`;
-    const text = asText(child);
-    yield [inBrackets, text];
-    yield [inDots, text];
-    yield* nestedPaths(inBrackets, inDots, child);
-  }
-}
-
-function asText(value: unknown): string {
-  return typeof value === 'object' ? JSON.stringify(value) : String(value);
-}
-
-function flatten(row: object): Record<string, string> {
-  const columns = Object.entries(row);
-  // The row's own columns go last: one literally named `a.b` wins over the path
-  // `a.b`, as it does upstream. `fromEntries` defines each name as an own
-  // property, so `__proto__` is a plain column.
-  return Object.fromEntries([
-    ...columns.flatMap(([name, value]) => [...nestedPaths(name, name, value)]),
-    ...columns.map(([name, value]) => [name, asText(value)] as const),
-  ]);
-}
-
 /** Parse a data file into rows, or throw saying what has to be repaired. */
-export function parseJsonRows(text: string): Record<string, string>[] {
+export function parseJsonRows(text: string): DataRow[] {
   const source = text.replace(BOM, '');
 
   let parsed: unknown;
@@ -89,13 +56,22 @@ export function parseJsonRows(text: string): Record<string, string>[] {
     throw new Error('the list is empty, so there are no rows of values to run with.');
   }
 
-  return parsed.map((row: unknown, index) => {
+  return parsed.map((row: unknown, index): DataRow => {
     if (typeof row !== 'object' || row === null || Array.isArray(row)) {
       throw new Error(
         `row ${index + 1} is ${kindOf(row)}, not an object. `
           + 'Each row is an object whose keys name the variables.',
       );
     }
-    return flatten(row);
+    // `fromEntries` defines each name as an own property, so `__proto__` is a plain column.
+    return Object.fromEntries(Object.entries(row).map(([name, value]) => {
+      // The names of inline and CSV rows are checked too: a value nothing can
+      // reference leaves the request running with a weaker layer's value.
+      const fault = nameFault(name);
+      if (fault !== null) {
+        throw new Error(`row ${index + 1} has a variable that cannot be used: ${fault}.`);
+      }
+      return [name, typeof value === 'object' && value !== null ? value : asText(value)];
+    }));
   });
 }

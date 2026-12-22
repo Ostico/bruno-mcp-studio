@@ -185,6 +185,13 @@ describe('the run-level variables a caller can pass', () => {
   });
 });
 
+it('refuses an empty dataFile, on the run and on a group', () => {
+  expect(inputSchema.dataFile!.safeParse('').success).toBe(false);
+  expect(inputSchema.dataFile!.safeParse('rows.json').success).toBe(true);
+  expect(inputSchema.groups!.safeParse([{ dataFile: '' }]).success).toBe(false);
+  expect(inputSchema.groups!.safeParse([{ dataFile: 'rows.json' }]).success).toBe(true);
+});
+
 describe('the bounds reach the executor', () => {
   it('hands the whole object through unchanged', async () => {
     const websocket = { maxMessages: 2, includePayloads: true };

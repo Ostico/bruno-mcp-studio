@@ -1,5 +1,7 @@
 import { interpolate } from '@usebruno/common';
 import { substitute } from './env-loader.js';
+import { expandDynamicVariables } from './dynamic-variables.js';
+import { VariableScope } from './variable-scope.js';
 
 /**
  * Resolve the variables a request is built from, by where their values came
@@ -35,21 +37,37 @@ import { substitute } from './env-loader.js';
  * another authored value. Such a name is therefore withheld from the first pass:
  * folded in there, the authored value would already have replaced the
  * placeholder the runtime value belongs in.
+ *
+ * An object or a list from a JSON data row goes to `interpolate` as itself, and is
+ * walked when a path into it is looked up. Its JSON text would be walked too, by
+ * character: `{{tags[0]}}` of an empty list would come out as `[`.
  */
 export function prepareVariables(
   authored: Map<string, string>,
   runtime: Map<string, string>,
 ): Map<string, string> {
-  const authoredValues = Object.fromEntries(
+  const authoredValues: Record<string, unknown> = Object.fromEntries(
     Array.from(authored).filter(([name]) => !runtime.has(name)),
   );
-  const prepared = new Map<string, string>();
+  const nested = authored instanceof VariableScope
+    ? Array.from(authored.nestedValues).filter(([name]) => !runtime.has(name))
+      .map(([name, value]) => [name, generateOnce(value)] as const)
+    : [];
+  Object.assign(authoredValues, Object.fromEntries(nested));
 
+  // `interpolate` copies every variable on each call, so a value with nothing to
+  // expand skips it.
+  const expand = (value: string): string => substitute(
+    value.includes('{{') ? interpolate(value, authoredValues) : value,
+    runtime,
+  );
+
+  const prepared = new VariableScope(expand);
   for (const [name, value] of authored) {
-    // `interpolate` copies every variable on each call, and a nested JSON data
-    // row can bring hundreds: a value with nothing to expand skips it.
-    const expanded = value.includes('{{') ? interpolate(value, authoredValues) : value;
-    prepared.set(name, substitute(expanded, runtime));
+    prepared.set(name, expand(value));
+  }
+  for (const [name, value] of nested) {
+    prepared.setNested(name, value);
   }
 
   // After the authored pass, so a name in both tiers resolves to the runtime
@@ -59,4 +77,10 @@ export function prepareVariables(
   }
 
   return prepared;
+}
+
+/** Run the generators inside a nested value, so that every path into it sees one result. */
+function generateOnce(value: object): object {
+  const text = JSON.stringify(value);
+  return text.includes('{{$') ? JSON.parse(expandDynamicVariables(text, true)) as object : value;
 }

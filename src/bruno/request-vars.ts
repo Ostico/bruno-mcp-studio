@@ -17,6 +17,7 @@
 import { substitute } from './env-loader.js';
 import type { RootChain } from './collection-roots.js';
 import type { BruVar, BruVarSets, YamlRequest, YamlVar, YamlVars } from './types.js';
+import { VariableScope, type DataRow } from './variable-scope.js';
 
 /**
  * Every authored variable in scope for one request, weakest first:
@@ -54,9 +55,9 @@ export function scopeVariables(
   environment: Map<string, string>,
   request: YamlRequest,
   roots?: RootChain,
-  row: Record<string, string> = {},
-): Map<string, string> {
-  const scope = new Map<string, string>();
+  row: DataRow = {},
+): VariableScope {
+  const scope = new VariableScope();
   const layer = (vars: YamlVar[] = []): void => {
     for (const { name, value, disabled } of vars) {
       if (disabled === true) continue;
@@ -69,7 +70,10 @@ export function scopeVariables(
   for (const [name, value] of environment) scope.set(name, value);
   layer(roots?.folderVars);
   layer(request.vars?.preRequest);
-  for (const [name, value] of Object.entries(row)) scope.set(name, value);
+  for (const [name, value] of Object.entries(row)) {
+    if (typeof value === 'object') scope.setNested(name, value);
+    else scope.set(name, value);
+  }
   for (const [name, value] of Object.entries(roots?.dotEnv ?? {})) {
     scope.set(`process.env.${name}`, value);
   }
