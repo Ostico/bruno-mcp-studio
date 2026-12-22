@@ -15,42 +15,102 @@
  */
 
 import { substitute } from './env-loader.js';
-import type { BruVar, BruVarSets, YamlVar, YamlVars } from './types.js';
+import type { RootChain } from './collection-roots.js';
+import type { BruVar, BruVarSets, YamlRequest, YamlVar, YamlVars } from './types.js';
 
 /**
- * Fold `vars:pre-request` into the variable map used for interpolation.
+ * Every authored variable in scope for one request, weakest first:
+ * collection < environment < folder < request < data row, plus `process.env`,
+ * which has a namespace of its own. The runtime store goes over all of them in
+ * `prepareVariables`. Bruno's order, with one difference: it puts the data row
+ * above the runtime store, while here `bru.setVar` always wins.
  *
- * Upstream treats these as raw values, not expressions — the JS-expression
- * treatment belongs to `vars:post-response` alone. They become
- * `requestVariables` and are spread into the interpolation context between the
- * environment and the runtime store, so upstream's precedence holds:
- * collection < env < folder < REQUEST < oauth2 < runtime < process.env.
+ * `environment` holds the environment file with the run's `variables` over it,
+ * so a folder variable beats a run variable of the same name. That is upstream's
+ * rule too: `--env-var` writes into the environment.
  *
- * A disabled entry is skipped. Upstream filters on `enabled` being truthy while
- * this format carries `disabled`, so the polarity is inverted here; applying a
- * switched-off variable would be invisible in the report, unlike a switched-off
- * assertion.
+ * Values are RAW text, not the JS expressions `vars:post-response` holds, and a
+ * reference to another variable is left standing here. `prepareVariables`
+ * expands it once every layer is known, so `p-{{user}}` gets the `user` that
+ * wins for this request. Expanding it here would freeze whichever `user` was in
+ * scope at that point, and one URL could then carry two different ones.
  *
- * Each value is itself substituted against the variables established so far, so
- * a request var of `{{host}}/v2` resolves. That is one level of resolution, not
- * upstream's repeated pass: entries resolve in declaration order, so a reference
- * to one declared EARLIER works, while a reference to one declared later stays
- * literal.
+ * Two things are settled here because later is too late:
+ *
+ * - A folder or request variable naming ITSELF, `host: {{host}}/v2`, means the
+ *   layer below, which is gone once this layer replaces it.
+ * - A generator such as `{{$guid}}` in a collection, folder or request variable
+ *   runs once, so the request and its scripts see one value however many times
+ *   the variables are prepared.
+ *
+ * The environment and the data row are taken as they are, so neither holds for
+ * a value written there: it behaves as it does under `bru run`.
+ *
+ * The row is part of `environment` already, for a script asking `getEnvVar`. It
+ * goes in again here because the layers in between would otherwise bury it, and
+ * iterations that all send one folder default are the same request repeated.
  */
-export function applyPreRequestVars(
-  vars: Map<string, string>,
-  yamlVars: YamlVars | undefined,
+export function scopeVariables(
+  environment: Map<string, string>,
+  request: YamlRequest,
+  roots?: RootChain,
+  row: Record<string, string> = {},
 ): Map<string, string> {
-  const preRequest = yamlVars?.preRequest;
-  if (!preRequest || preRequest.length === 0) {
-    return vars;
+  const scope = new Map<string, string>();
+  const layer = (vars: YamlVar[] = []): void => {
+    for (const { name, value, disabled } of vars) {
+      if (disabled === true) continue;
+      const below = scope.get(name);
+      scope.set(name, substitute(value, new Map(below === undefined ? [] : [[name, below]])));
+    }
+  };
+
+  layer(roots?.collectionVars);
+  for (const [name, value] of environment) scope.set(name, value);
+  layer(roots?.folderVars);
+  layer(request.vars?.preRequest);
+  for (const [name, value] of Object.entries(row)) scope.set(name, value);
+  for (const [name, value] of Object.entries(roots?.dotEnv ?? {})) {
+    scope.set(`process.env.${name}`, value);
   }
-  const merged = new Map(vars);
-  for (const entry of preRequest) {
-    if (entry.disabled === true) continue;
-    merged.set(entry.name, substitute(entry.value, merged));
+  return scope;
+}
+
+/**
+ * The environment layer as `bru.getEnvVar` answers it: that layer's names only,
+ * with the placeholders in each value resolved. A generator such as `{{$guid}}`
+ * written in the environment runs again for each script, so it does not match
+ * the value the request was sent with.
+ *
+ * `prepared` is already fully expanded, so one pass is enough, and it must be
+ * only one: a captured response value in there is text, not a template.
+ */
+export function environmentForScripts(
+  environment: Map<string, string>,
+  prepared: Map<string, string>,
+): Record<string, string> {
+  return Object.fromEntries(
+    Array.from(environment, ([name, value]) => [name, substitute(value, prepared)]),
+  );
+}
+
+/**
+ * The post-response variables to evaluate for one request: every root's, then
+ * its own. Values are JS expressions, evaluated in the sandbox.
+ *
+ * One entry per name, the nearest definition winning, because upstream collects
+ * them in a Map: a folder overriding a collection's expression must also stop
+ * the collection's from being evaluated, since it may throw on this response.
+ */
+export function postResponseVarsInScope(
+  request: YamlRequest,
+  roots?: RootChain,
+): { name: string; value: string }[] {
+  const byName = new Map<string, string>();
+  for (const entry of [...(roots?.postResponseVars ?? []), ...(request.vars?.postResponse ?? [])]) {
+    if (entry.disabled !== true) byName.set(entry.name, entry.value);
   }
-  return merged;
+  return Array.from(byName, ([name, value]) => ({ name, value }));
 }
 
 /**

@@ -16,6 +16,7 @@ import { join } from 'path';
 import { tmpdir } from 'os';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
 import { TestRunner } from '../../../src/bruno/test-runner';
+import { runTransportPreRequest } from '../../../src/bruno/transport-pre-request';
 import { executeGrpcRequest } from '../../../src/bruno/grpc-transport';
 import { executeWebsocketRequest } from '../../../src/bruno/ws-transport';
 
@@ -249,5 +250,111 @@ describe('a pre-request script on a gRPC request', () => {
     expect(failed.method).toBe('GRPC');
     expect(failed.error).toContain('proto missing');
     expect(result.summary.failed).toBe(1);
+  });
+});
+
+describe('root-level variables on a transport request', () => {
+  const layout = async (name: string, content: string): Promise<string> => {
+    const root = await collection(name, content);
+    await fs.writeFile(
+      join(root, 'opencollection.yml'),
+      'opencollection: 1.0.0\ninfo:\n  name: c\nrequest:\n  variables:\n    - name: room\n      value: lounge\n',
+    );
+    await fs.writeFile(join(root, '.env'), 'TOKEN=t0k\n');
+    return root;
+  };
+
+  it('reach a WebSocket session, with the collection\'s .env', async () => {
+    await run(await layout('w.yml', wsRequest('bru.setVar("seen", bru.getVar("room"));')));
+
+    expect(varsOf(wsInput()).get('seen')).toBe('lounge');
+    expect(varsOf(wsInput()).get('process.env.TOKEN')).toBe('t0k');
+  });
+
+  it('reach a gRPC call, with the collection\'s .env', async () => {
+    await run(await layout('g.yml', grpcRequest('bru.setVar("seen", bru.getVar("room"));')));
+
+    expect(varsOf(grpcInput()).get('seen')).toBe('lounge');
+    expect(varsOf(grpcInput()).get('process.env.TOKEN')).toBe('t0k');
+  });
+
+  it('are resolved inside the value bru.getEnvVar gives the script', async () => {
+    const root = await layout('w.yml', wsRequest('bru.setVar("seen", bru.getEnvVar("key"));'));
+
+    await run(root, { key: '{{room}}-{{process.env.TOKEN}}' });
+
+    expect(varsOf(wsInput()).get('seen')).toBe('lounge-t0k');
+  });
+});
+
+describe('what a transport request reports and exposes', () => {
+  const kinds: [string, string][] = [
+    ['WebSocket', wsRequest('bru.setVar("ran", "yes");')],
+    ['gRPC', grpcRequest('bru.setVar("ran", "yes");')],
+  ];
+
+  it.each(kinds)('keeps captured text as text in a %s post-response script', async (_kind, request) => {
+    // The first pass puts the captured text inside `header`. Preparing the
+    // result a second time would read that text as a template and fetch the key.
+    const root = await collection(
+      'r.yml',
+      `${request}    - type: after-response\n      code: bru.setVar("seen", bru.getVar("header") + "|" + bru.getVar("ran"));\n`,
+    );
+    await fs.writeFile(
+      join(root, 'opencollection.yml'),
+      'opencollection: 1.0.0\ninfo:\n  name: c\nrequest:\n  scripts:\n'
+        + '    - type: before-request\n      code: bru.setVar("token", "{" + "{api_key}" + "}");\n',
+    );
+
+    const result = await RequestExecutor.executeCollection(root, {
+      scriptRunner: TestRunner,
+      variables: { api_key: 'SECRET', header: 'B {{token}}' },
+      captureVariables: ['seen'],
+    });
+
+    expect(result.groups[0].capturedVariables).toEqual({ seen: 'B {{api_key}}|yes' });
+  });
+
+  it.each(kinds)('says a %s request lost the settings of an unreadable root', async (_kind, request) => {
+    const root = await collection('r.yml', request);
+    await fs.mkdir(join(root, '.env'));
+
+    const result = await run(root);
+
+    expect(result.groups[0].results[0].warnings).toEqual([
+      expect.stringContaining('.env could not be read (EISDIR)'),
+    ]);
+  });
+
+  it('says so for a request with no script as well', async () => {
+    const root = await collection('r.yml', wsRequest('x').split('runtime:')[0]);
+    await fs.writeFile(join(root, 'opencollection.yml'), 'request: [unclosed\n');
+
+    const result = await run(root);
+
+    expect(result.groups[0].results[0].warnings).toEqual([
+      expect.stringContaining('opencollection.yml could not be parsed'),
+    ]);
+  });
+});
+
+describe('a transport request with no script and no collection or folder root', () => {
+  it('keeps its variables, warns about nothing and never starts the script runner', async () => {
+    const scriptRunner = { runPreRequestScript: jest.fn() };
+    const vars = new Map([['room', 'lobby']]);
+
+    const outcome = await runTransportPreRequest({
+      yaml: { info: { name: 'Socket', type: 'websocket' } },
+      scriptRunner,
+      baseVars: vars,
+      vars,
+      envVars: new Map(),
+      label: 'WS',
+      url: 'ws://feed.test/lobby',
+      headers: {},
+    } as unknown as Parameters<typeof runTransportPreRequest>[0]);
+
+    expect(outcome).toEqual({ vars, warnings: [] });
+    expect(scriptRunner.runPreRequestScript).not.toHaveBeenCalled();
   });
 });

@@ -88,6 +88,13 @@ export interface ResolvedGroup {
    * rather than one identity tested twice.
    */
   iterationIndex?: number;
+
+  /**
+   * The data row of that iteration, also merged into `variables`. Kept apart
+   * because a row outranks folder and request variables, and the rest of
+   * `variables` does not.
+   */
+  row?: Record<string, string>;
   /**
    * The gate this group waits on before its first request, normalised. Every
    * iteration of an expanded group carries the same gate: each row is its own
@@ -260,6 +267,7 @@ export async function buildRunPlan(
         // interpolation — a cell holding `{{host}}` resolves, exactly as the
         // same value written into `variables` by hand would.
         variables: { ...resolved.variables, ...row },
+        row,
         iterationIndex,
       });
     }

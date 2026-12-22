@@ -9,4 +9,6 @@ declare module '@usebruno/lang' {
    * the request grammar rejects outright.
    */
   export function collectionBruToJson(bru: string): unknown;
+  /** Parses a `.env` file, the way `bru run` reads a collection's own. */
+  export function dotenvToJson(content: string): Record<string, string>;
 }

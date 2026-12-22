@@ -1,9 +1,11 @@
 import { readFile } from 'node:fs/promises';
 import { join, dirname, relative, sep } from 'node:path';
-import { collectionBruToJson } from '@usebruno/lang';
+import { collectionBruToJson, dotenvToJson } from '@usebruno/lang';
 import { parseYamlFolder } from './yaml-parser.js';
 import { bruAuthToYamlAuth } from './bru-to-yaml.js';
-import type { BruAuthMode, YamlAuth, YamlHeader } from './types.js';
+import type { BruAuthMode, BruVarSets, YamlAuth, YamlHeader, YamlVar } from './types.js';
+import { bruVarSetsToYamlVars } from './request-vars.js';
+import { postResponseVarsFromYaml, variablesFromYaml } from './yaml-runtime-blocks.js';
 import { scriptFlowFrom, type ScriptFlow, type ScriptLayer } from './script-merge.js';
 
 /**
@@ -16,15 +18,11 @@ import { scriptFlowFrom, type ScriptFlow, type ScriptLayer } from './script-merg
  * `Authorization` or `Content-Type`, which is the normal way to write a
  * collection, vanished without a word.
  *
- * What this reads and applies: headers, the auth a request asking for
- * `inherit` should get, and — since L12 — pre-request scripts, post-response
- * scripts and tests, which `script-merge.ts` joins onto the request's own.
- * What it reads and still reports as NOT applied: root-level vars. Reporting
- * them is the point — the defect being closed is silence, so a setting that is
- * still unimplemented has to say so per request rather than disappear. Root
- * vars need the typed-value shape (`value: {type, data}`) that the YAML dialect
- * uses, which the request-level var parser does not handle either; that is one
- * defect, not two, and does not belong half-fixed in here.
+ * What this reads: headers, the auth a request asking for `inherit` should
+ * get, pre-request scripts, post-response scripts and tests, which
+ * `script-merge.ts` joins onto the request's own, and variables, which
+ * `request-vars.ts` layers around the environment. The collection's `.env` is
+ * read here too, since it belongs to the collection in the same way.
  */
 export interface RootChain {
   /**
@@ -36,8 +34,20 @@ export interface RootChain {
   headers: YamlHeader[];
   /** Auth for a request set to `inherit`: the nearest root that defines one. */
   auth?: YamlAuth;
-  /** Human-readable notes about settings a root declares that are not applied. */
+  /** Human-readable notes about root settings that could not be applied. */
   unapplied: string[];
+  /**
+   * Variables the collection root declares. Kept apart from the folders'
+   * because the environment sits between the two: it overrides these and is
+   * overridden by those.
+   */
+  collectionVars: YamlVar[];
+  /** Variables of every folder root, from the collection downwards. */
+  folderVars: YamlVar[];
+  /** Post-response variables of every root, collection first. */
+  postResponseVars: YamlVar[];
+  /** The collection's `.env`, for `{{process.env.X}}`. */
+  dotEnv: Record<string, string>;
   /**
    * Root scripts and tests, collection first and then each folder from the
    * collection downwards — the order `mergePreRequest` runs them in, and the
@@ -52,10 +62,14 @@ interface ParsedRoot {
   headers: YamlHeader[];
   auth?: YamlAuth;
   unapplied: string[];
+  vars: YamlVar[];
+  postResponseVars: YamlVar[];
   scripts?: ScriptLayer;
 }
 
-const EMPTY: ParsedRoot = { headers: [], auth: undefined, unapplied: [] };
+const EMPTY: ParsedRoot = {
+  headers: [], auth: undefined, unapplied: [], vars: [], postResponseVars: [],
+};
 
 /** A string slot on a root file, or undefined when it is absent or blank. */
 function code(raw: unknown): string | undefined {
@@ -134,17 +148,10 @@ function headerList(raw: unknown): YamlHeader[] {
   return headers;
 }
 
-/** Note what a root declares but this does not yet apply. */
-function unappliedNotes(source: string, declared: Record<string, boolean>): string[] {
-  return Object.entries(declared)
-    .filter(([, present]) => present)
-    .map(([what]) => `${source} declares ${what}, which is not applied to requests yet`);
-}
-
 interface BruRootJson {
   headers?: unknown;
   auth?: { mode?: unknown };
-  vars?: { req?: unknown; res?: unknown };
+  vars?: BruVarSets;
   script?: { req?: unknown; res?: unknown };
   tests?: unknown;
 }
@@ -178,14 +185,14 @@ function normalizeRootAuth(raw: unknown): YamlAuth | undefined {
 
 function parseBruRoot(content: string, source: string): ParsedRoot {
   const raw = collectionBruToJson(content) as BruRootJson;
+  const vars = bruVarSetsToYamlVars(raw.vars);
 
   return {
     headers: headerList(raw.headers),
     auth: normalizeRootAuth(raw.auth),
-    unapplied: unappliedNotes(source, {
-      'pre-request variables': Array.isArray(raw.vars?.req) && raw.vars.req.length > 0,
-      'post-response variables': Array.isArray(raw.vars?.res) && raw.vars.res.length > 0,
-    }),
+    unapplied: [],
+    vars: vars?.preRequest ?? [],
+    postResponseVars: vars?.postResponse ?? [],
     scripts: scriptLayer(source, raw as RootScriptSource),
   };
 }
@@ -203,9 +210,9 @@ function parseYamlRoot(content: string, source: string): ParsedRoot {
   return {
     headers: headerList(request.headers),
     auth: normalizeRootAuth(request.auth),
-    unapplied: unappliedNotes(source, {
-      'variables': Array.isArray(request.variables) && request.variables.length > 0,
-    }),
+    unapplied: [],
+    vars: variablesFromYaml(request.variables),
+    postResponseVars: postResponseVarsFromYaml(request.actions),
     scripts: scriptLayer(source, request as RootScriptSource),
   };
 }
@@ -235,8 +242,7 @@ async function readFirst(
       // requests are still runnable, they just do not get its settings.
       const reason = error instanceof Error ? error.message.split('\n', 1)[0] : String(error);
       return {
-        headers: [],
-        auth: undefined,
+        ...EMPTY,
         unapplied: [`${source} could not be parsed, so its settings were skipped: ${reason}`],
       };
     }
@@ -254,6 +260,7 @@ async function readFirst(
 export function createRootLoader(collectionPath: string) {
   const cache = new Map<string, Promise<ParsedRoot>>();
   let flow: Promise<ScriptFlow> | undefined;
+  let env: ReturnType<typeof dotEnv> | undefined;
 
   /**
    * `bruno.json` decides the post-response order and belongs to the collection,
@@ -265,6 +272,28 @@ export function createRootLoader(collectionPath: string) {
       .then((raw) => scriptFlowFrom(JSON.parse(raw)))
       .catch((): ScriptFlow => 'sandwich');
     return flow;
+  }
+
+  /**
+   * The collection's own `.env`, and only that. `bru run` also exposes the
+   * environment of the process it runs in, which for a terminal is the user's
+   * own shell; here it would be this server's, and a request an agent wrote
+   * could then post any secret in it to any host. No file is not a fault: a
+   * `{{process.env.X}}` it leaves unresolved is reported like any other name. A
+   * file that is there and cannot be read is one, and is said by error code
+   * only, so no content reaches a report.
+   */
+  function dotEnv(): Promise<{ values: Record<string, string>; notes: string[] }> {
+    env ??= readFile(join(collectionPath, '.env'), 'utf-8').then(
+      (content) => ({ values: dotenvToJson(content), notes: [] }),
+      ({ code }: NodeJS.ErrnoException) => ({
+        values: {},
+        notes: code === 'ENOENT'
+          ? []
+          : [`.env could not be read (${code}), so {{process.env.X}} does not resolve from it`],
+      }),
+    );
+    return env;
   }
 
   function at(dir: string, basenames: string[]): Promise<ParsedRoot> {
@@ -313,7 +342,19 @@ export function createRootLoader(collectionPath: string) {
         }
       }
 
-      return { headers, auth, unapplied, scripts, scriptFlow: await scriptFlow() };
+      const [collectionRoot, ...folders] = roots;
+      const { values, notes } = await dotEnv();
+      return {
+        headers,
+        auth,
+        unapplied: [...unapplied, ...notes],
+        collectionVars: collectionRoot.vars,
+        folderVars: folders.flatMap((folder) => folder.vars),
+        postResponseVars: roots.flatMap((root) => root.postResponseVars),
+        dotEnv: values,
+        scripts,
+        scriptFlow: await scriptFlow(),
+      };
     },
   };
 }

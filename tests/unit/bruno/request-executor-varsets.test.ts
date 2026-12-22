@@ -23,9 +23,11 @@ import { RequestExecutor } from '../../../src/bruno/request-executor';
 // Opts out of the forking default: this lane has no built dist/ worker to fork.
 import { TestRunner } from '../../../src/bruno/test-runner';
 import {
-  applyPreRequestVars,
+  postResponseVarsInScope,
+  scopeVariables,
   bruVarSetsToYamlVars,
 } from '../../../src/bruno/request-vars';
+import type { YamlRequest } from '../../../src/bruno/types';
 import * as fs from 'node:fs/promises';
 
 const mockFetch = jest.fn();
@@ -328,44 +330,48 @@ describe('bruVarSetsToYamlVars — the polarity and rename', () => {
   });
 });
 
-describe('applyPreRequestVars — precedence and skipping', () => {
-  it('returns the same map when there is nothing to apply', () => {
-    const vars = new Map([['a', '1']]);
-    expect(applyPreRequestVars(vars, undefined)).toBe(vars);
-    expect(applyPreRequestVars(vars, {})).toBe(vars);
-    expect(applyPreRequestVars(vars, { preRequest: [] })).toBe(vars);
-  });
+describe('scopeVariables — a request\'s own vars over the environment', () => {
+  const scoped = (
+    environment: Record<string, string>,
+    preRequest: { name: string; value: string; disabled?: boolean }[],
+  ): Map<string, string> => scopeVariables(
+    new Map(Object.entries(environment)),
+    { info: { name: 'r', type: 'http' }, vars: { preRequest } } as YamlRequest,
+  );
 
   it('overrides an environment variable of the same name', () => {
-    const out = applyPreRequestVars(
-      new Map([['host', 'env.example.com']]),
-      { preRequest: [{ name: 'host', value: 'request.example.com' }] },
-    );
-    expect(out.get('host')).toBe('request.example.com');
+    expect(scoped({ host: 'env' }, [{ name: 'host', value: 'request' }]).get('host')).toBe('request');
   });
 
   it('does not mutate the map it was given', () => {
-    const vars = new Map([['host', 'env.example.com']]);
-    applyPreRequestVars(vars, { preRequest: [{ name: 'host', value: 'other' }] });
-    expect(vars.get('host')).toBe('env.example.com');
+    const vars = new Map([['host', 'env']]);
+    scopeVariables(vars, {
+      info: { name: 'r', type: 'http' }, vars: { preRequest: [{ name: 'host', value: 'other' }] },
+    } as YamlRequest);
+    expect(vars.get('host')).toBe('env');
   });
 
   it('skips a disabled entry entirely', () => {
-    const out = applyPreRequestVars(new Map(), {
-      preRequest: [{ name: 'skipped', value: 'v', disabled: true }],
-    });
-    expect(out.has('skipped')).toBe(false);
+    expect(scoped({}, [{ name: 'skipped', value: 'v', disabled: true }]).has('skipped')).toBe(false);
   });
 
-  it('leaves a forward reference literal, since entries resolve in order', () => {
-    const out = applyPreRequestVars(new Map(), {
-      preRequest: [
-        { name: 'early', value: '{{late}}' },
-        { name: 'late', value: 'resolved' },
-      ],
-    });
-    expect(out.get('early')).toBe('{{late}}');
-    expect(out.get('late')).toBe('resolved');
+  it('leaves a variable naming itself as written when no layer below defines it', () => {
+    // The placeholder has to survive for the unresolved-variable warning to name it.
+    expect(scoped({}, [{ name: 'host', value: '{{host}}/v2' }]).get('host')).toBe('{{host}}/v2');
+  });
+});
+
+describe('postResponseVarsInScope without any collection or folder root', () => {
+  const request = (vars?: YamlRequest['vars']): YamlRequest =>
+    ({ info: { name: 'r', type: 'http' }, vars }) as YamlRequest;
+
+  it('returns the request\'s own entries and nothing else', () => {
+    expect(postResponseVarsInScope(request({ postResponse: [{ name: 'id', value: 'res.body.id' }] })))
+      .toEqual([{ name: 'id', value: 'res.body.id' }]);
+  });
+
+  it('returns nothing when the request has none either', () => {
+    expect(postResponseVarsInScope(request())).toEqual([]);
   });
 });
 
