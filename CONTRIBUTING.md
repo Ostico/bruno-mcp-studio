@@ -14,6 +14,7 @@ npm test            # full suite
 npm run test:unit   # unit only
 npm run typecheck
 npm run lint
+npm run mutation    # StrykerJS on the src/ lines changed since origin/main
 ```
 
 **Use npm, never yarn.** The lockfile is npm's, CI runs `npm ci`, and a yarn-installed
@@ -25,6 +26,19 @@ Five gates run on every pull request: the test suite on Node 22.x and on 24.x, t
 a test-adequacy gate, and Test-Guard, which requires 95% line coverage of the `src/` lines
 your diff changed. A green local run does not predict the last one, so expect to add tests
 for every branch you introduce.
+
+A sixth, mutation testing, is on trial and blocks nothing. StrykerJS breaks the `src/` lines
+your diff added in small ways and lists the changes no test noticed, in the job summary. A line
+can be fully covered and still have a survivor: the test ran it and checked nothing. Some
+survivors change nothing a caller could see, so read them rather than chasing 100%. A pass is
+not proof either: it skips constants set at import, message texts and deleted lines, and can
+miss part of a statement that spans several lines. To skip the job, add the label
+`stryker-exception` and push.
+
+`npm run mutation` is the same run. It includes uncommitted changes, but a new file only after
+`git add -N <file>`. Set `MUTATION_BASE` for a base other than `origin/main`. It needs Node
+22.18 or later and takes minutes, because it first runs every test that reaches the changed
+files.
 
 Two things worth knowing before you trust a local run:
 

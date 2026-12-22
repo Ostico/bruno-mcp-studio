@@ -43,6 +43,9 @@ Thumbs.db
 coverage/
 *.lcov
 
+# Mutation testing reports
+/reports/
+
 # Logs
 logs
 *.log

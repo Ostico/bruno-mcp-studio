@@ -147,7 +147,7 @@ describe('the source archive', () => {
     // it, and `.github` cannot act from inside an archive.
     for (const entry of [
       'tests', 'docs', 'examples', 'tools', '.github',
-      'CLAUDE.md', 'CONTRIBUTING.md', 'SPEC.md', 'jest.config.ts',
+      'CLAUDE.md', 'CONTRIBUTING.md', 'SPEC.md', 'jest.config.ts', 'stryker.config.mjs',
     ]) {
       expect([entry, [...shipped].includes(entry)]).toEqual([entry, false]);
     }
