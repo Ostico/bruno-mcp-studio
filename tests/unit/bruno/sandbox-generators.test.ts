@@ -4,6 +4,7 @@
 import vm from 'node:vm';
 import { mockDataFunctions } from '@usebruno/common';
 import { buildGeneratorsLib, sandboxGeneratorsLib } from '../../../src/bruno/sandbox-generators';
+import { runTestJob } from '../../../src/bruno/sandbox-worker';
 import { TestRunner } from '../../../src/bruno/test-runner';
 
 const load = (lib: string) => {
@@ -28,6 +29,21 @@ describe('the generators in the sandbox', () => {
       bru.setVar("failed", failed);`, { url: 'https://x.test', method: 'GET', headers: {}, body: null }, { timeout: 20_000 });
     expect(outcome.error).toBeUndefined();
     expect(outcome.variables.failed).toEqual({});
+  });
+
+  describe('when no script asks for one', () => {
+    const response = { status: 200, statusText: 'OK', headers: {}, body: null, responseTime: 1 };
+    const guid = 'bru.interpolate("{{$guid}}")';
+
+    it('works in a declared assertion', () => {
+      const { results } = runTestJob('', response, 5000, undefined, [{ name: `${guid}.length`, value: 'eq 36' }]);
+      expect(results).toEqual([expect.objectContaining({ status: 'pass' })]);
+    });
+
+    it('works in a post-response variable', () => {
+      const { variables } = runTestJob('', response, 5000, undefined, undefined, [{ name: 'id', value: guid }]);
+      expect(variables.id).toMatch(/^[0-9a-f-]{36}$/);
+    });
   });
 
   it('gives a script no way out of the sandbox', () => {
