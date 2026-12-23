@@ -705,6 +705,11 @@ async function executeSingleRequest(
         }
       }
 
+      // Nothing reads the 3xx any more. Left alone until the end, each hop of a
+      // chain keeps a socket open with its body still arriving.
+      await response.body?.cancel().catch(() => {});
+      await Promise.all(openDispatchers.splice(0).map((d) => d.close()));
+
       const hop = await dispatcherFor(redirectUrl, redirectCheck.addresses);
       currentOpts = { ...currentOpts };
       if (hop) {
@@ -814,7 +819,7 @@ async function executeSingleRequest(
     };
   } finally {
     // The response body is fully materialised by wrapFetchResponse above, so
-    // every per-hop dispatcher can be torn down here. Skipping this would leak
+    // the last hop's dispatcher can be torn down here. Skipping this would leak
     // a socket pool per request now that a dispatcher is always built.
     await Promise.all(openDispatchers.map((d) => d.close()));
   }

@@ -98,8 +98,8 @@ export const requestSettingsSchema = z.object({
       'fully resolved settings block, and an unset timeout is written as 0. So pass a positive value for a ' +
       'deadline on a .yml request. The per-script budget shared by pre-request, post-response and tests, ' +
       'including time spent in bru.sleep, setTimeout and setInterval, cannot be switched off: 0 and an ' +
-      'unset timeout both leave it at its 5000ms default, and only a positive value raises it. A script ' +
-      'that waits longer than its budget is aborted.'
+      'unset timeout both leave it at its 5000ms default, and only a positive value raises it, to ' +
+      '300000 at most. A script that takes longer is aborted.'
   ),
   followRedirects: z.boolean().optional().describe(
     'Whether a 3xx Location is followed. REDIRECTS ARE FOLLOWED WHEN THIS IS UNSET. Set false to receive ' +
@@ -109,7 +109,7 @@ export const requestSettingsSchema = z.object({
       'cookie at all, and the following request fails as unauthenticated.'
   ),
   maxRedirects: z.number().int().nonnegative().optional().describe(
-    'Maximum redirect hops to follow. Defaults to 5 when unset, as it does in Bruno. Irrelevant once ' +
+    'Maximum redirect hops to follow: 5 when unset, as in Bruno, and 50 at most. Irrelevant once ' +
     'followRedirects is false; 0 likewise stops the first hop being followed.'
   ),
   encodeUrl: z.boolean().optional().describe(

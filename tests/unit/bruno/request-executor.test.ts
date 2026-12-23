@@ -3511,6 +3511,38 @@ http:
       expect(second.close).toHaveBeenCalledTimes(1);
     });
 
+    it('lets go of a hop before it opens the next one', async () => {
+      setupFsReaddir(['Plain Request.yml']);
+      setupFsReadFile({ 'Plain Request.yml': PLAIN_REQUEST });
+      setupFsStat(['/test-collection']);
+
+      mockedValidateUrl
+        .mockReturnValueOnce({ valid: true, addresses: ['93.184.216.34'] })
+        .mockReturnValueOnce({ valid: true, addresses: ['104.18.32.7'] });
+
+      const order: string[] = [];
+      const cancel = jest.fn(async () => {
+        order.push('body dropped');
+        throw new Error('already closed');
+      });
+      const redirect = { ...redirectTo('https://cdn.example.com/final'), body: { cancel } };
+      const first = fakeDispatcherResult('hop-1', redirect);
+      first.close.mockImplementation(async () => void order.push('first closed'));
+      const second = fakeDispatcherResult('hop-2', createMockResponse({ done: true }));
+      mockedBuildDispatcher.mockResolvedValueOnce(first).mockImplementationOnce(async () => {
+        order.push('second opened');
+        return second;
+      });
+
+      const result = await RequestExecutor.executeCollection('/test-collection', { scriptRunner: TestRunner });
+
+      // A body that will not cancel is not a reason to fail the request.
+      expect(result.groups[0]!.results[0].status).toBe(200);
+      expect(order).toEqual(['body dropped', 'first closed', 'second opened']);
+      expect(first.close).toHaveBeenCalledTimes(1);
+      expect(second.close).toHaveBeenCalledTimes(1);
+    });
+
     it('clears the previous hop dispatcher when the next hop has nothing to pin', async () => {
       // An operator-allowlisted host is not resolved, so it yields no addresses
       // and no dispatcher. Carrying the previous hop's pin over would aim the
