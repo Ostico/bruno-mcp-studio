@@ -361,6 +361,12 @@ describe('what a transcript entry says about its frame', () => {
     expect(dials[0].options.maxPayload).toBe(8 * 1024 * 1024);
   });
 
+  it('lets as many answers to pings wait as the control frames it records', async () => {
+    await call();
+    // Any lower, and the library closes the session first and gives no reason.
+    expect(dials[0].options.maxPendingAutoPongs).toBe(1000);
+  });
+
   it('reads a frame that arrived as an ArrayBuffer rather than a Buffer', async () => {
     drive = (socket) => {
       socket.emit('message', new Uint8Array([0x68, 0x69]).buffer);
