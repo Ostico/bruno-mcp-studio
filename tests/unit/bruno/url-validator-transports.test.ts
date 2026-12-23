@@ -25,8 +25,11 @@ describe('the HTTP gate is unchanged', () => {
     expect(result.reason).toContain('Blocked scheme: grpc');
   });
 
-  it('does not repeat what may be a user name as the scheme', async () => {
-    const result = await validateUrl('supersecret:x@api.example.com');
+  it.each([
+    'supersecret:x@api.example.com',
+    'supersecret:x@api.example.com/?next=http://other.example.com',
+  ])('does not repeat what may be a user name as the scheme, for %s', async (url) => {
+    const result = await validateUrl(url);
     expect(result.reason).toBe('Blocked scheme, or none given. Only http and https are allowed');
   });
 

@@ -56,7 +56,7 @@ export function redactUrl(raw: string, extraSecretNames?: readonly string[]): st
   // Without a scheme, `user:password@host` parses as a scheme named `user`.
   if (!u?.host && !WITH_SCHEME.test(raw)) {
     assumed = 'none://';
-    u = parseUrl(assumed + raw.trim());
+    u = parseUrl(assumed + raw);
   }
   if (!u?.host) return redactText(raw, isSecret);
 
