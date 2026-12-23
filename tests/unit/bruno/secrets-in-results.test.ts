@@ -1,0 +1,124 @@
+/**
+ * An error must not repeat a credential.
+ *
+ * `fetch` refuses a header value with a line break by quoting the whole value,
+ * and `JSON.parse` quotes the text around the fault. Both run after variables
+ * are filled in, so what they quote can be a secret, and the error goes back to
+ * the caller. A secret pasted with a line break, or a placeholder left without
+ * quotes in a JSON text, is enough.
+ */
+import * as fs from 'node:fs/promises';
+import { RequestExecutor } from '../../../src/bruno/request-executor';
+import { withHeaderCheck } from '../../../src/bruno/request-headers';
+import { describeJsonParseFailure } from '../../../src/bruno/json-body';
+
+jest.mock('node:fs/promises');
+const mockedFs = jest.mocked(fs);
+
+jest.mock('../../../src/bruno/url-validator', () => ({
+  validateUrl: jest.fn().mockReturnValue({ valid: true }),
+  ssrfRemediation: jest.fn().mockReturnValue(''),
+}));
+
+jest.mock('../../../src/bruno/fetch-dispatcher', () => ({
+  buildDispatcher: jest.fn().mockResolvedValue(undefined),
+}));
+
+const mockFetch = jest.fn();
+(global as any).fetch = mockFetch;
+
+const SECRET = 'SUPERSECRET';
+
+function okResponse(): Response {
+  return new Response('{}', { status: 200, headers: { 'content-type': 'application/json' } });
+}
+
+async function run(content: string, token: string) {
+  mockedFs.readdir.mockResolvedValue(
+    [{ name: 'R.yml', isFile: () => true, isDirectory: () => false }] as never,
+  );
+  mockedFs.readFile.mockImplementation(async (path) => {
+    if (String(path).endsWith('R.yml')) return content;
+    throw Object.assign(new Error('ENOENT'), { code: 'ENOENT' });
+  });
+  return RequestExecutor.executeCollection('/c', { variables: { token } });
+}
+
+const HTTP = `
+info:
+  name: R
+  type: http
+http:
+  method: GET
+  url: "https://api.example.com/r"
+  headers:
+    - name: X-Fine
+      value: ok
+    - name: Authorization
+      value: "Bearer {{token}}"
+`;
+
+const GRAPHQL = `
+info:
+  name: R
+  type: graphql
+graphql:
+  method: POST
+  url: "https://api.example.com/graphql"
+  body:
+    query: "{ a }"
+    variables: '{"password": {{token}}}'
+`;
+
+beforeEach(() => {
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(async () => okResponse());
+});
+
+describe('a header value that cannot be sent', () => {
+  it.each([
+    ['a line break', `${SECRET}\nx`],
+    ['a NUL', `${SECRET}\0x`],
+    ['a character outside Latin-1', `${SECRET}\u2026`],
+  ])('fails the request with the name only, for %s', async (_label, token) => {
+    const result = await run(HTTP, token);
+
+    expect(result.groups[0]?.results[0]?.error).toContain('the value of header "Authorization"');
+    expect(result.summary.failed).toBe(1);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
+  it('still sends a value with a line break at its end, which fetch removes', async () => {
+    const result = await run(HTTP, `${SECRET}\n`);
+
+    expect(result.groups[0]?.results[0]?.error).toBeUndefined();
+    expect(mockFetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the error of an invalid name as it is', () => {
+    const send = withHeaderCheck(mockFetch as unknown as typeof fetch);
+
+    expect(() => send('https://api.example.com', { headers: { 'bad name': SECRET } }))
+      .toThrow(/"bad name" is an invalid header name/);
+  });
+});
+
+describe('a JSON text that does not parse', () => {
+  it('gives the position in the GraphQL variables, not the text', async () => {
+    const result = await run(GRAPHQL, SECRET);
+
+    const reported = JSON.stringify(result);
+    expect(reported).toContain('Failed to parse GraphQL variables: InvalidSymbol at offset 13');
+    // The start is enough to give it away: the quote is cut to a few characters.
+    expect(reported).not.toContain(SECRET.slice(0, 4));
+  });
+
+  it('counts a comment as an error, as JSON.parse does', () => {
+    expect(describeJsonParseFailure('{"a": 1 /* note */}')).toBe('InvalidCommentToken at offset 8');
+  });
+
+  it('still says something about a text it finds no fault in', () => {
+    expect(describeJsonParseFailure('{"a": 1}')).toBe('syntax error');
+  });
+});

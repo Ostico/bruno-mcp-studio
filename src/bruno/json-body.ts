@@ -69,3 +69,16 @@ export function describeJsonSyntaxError(text: string): string | undefined {
   if (first === undefined) return undefined;
   return `${printParseErrorCode(first.error)} at offset ${first.offset}`;
 }
+
+/**
+ * Why `JSON.parse` refused a text, without quoting it.
+ *
+ * Its own message repeats the characters around the fault, and in a text with its
+ * variables filled in those can be a credential.
+ */
+export function describeJsonParseFailure(text: string): string {
+  const first = firstJsonSyntaxError(text, { disallowComments: true });
+  // Only when the two parsers disagree.
+  if (first === undefined) return 'syntax error';
+  return `${printParseErrorCode(first.error)} at offset ${first.offset}`;
+}

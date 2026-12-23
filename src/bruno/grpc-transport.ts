@@ -39,6 +39,7 @@ import { applyAuth } from './auth-apply.js';
 import { transportHeaders } from './header-changes.js';
 import { substitute } from './env-loader.js';
 import { redactUrl } from './request-redaction.js';
+import { describeJsonParseFailure } from './json-body.js';
 import { grpcResponse, type TransportOutcome } from './transport-verification.js';
 import type { RootChain } from './collection-roots.js';
 import type { GrpcResultDetail } from './transport-results.js';
@@ -349,11 +350,11 @@ export async function executeGrpcRequest(
   let payload: object;
   try {
     payload = rawMessage.length === 0 ? {} : (JSON.parse(rawMessage) as object);
-  } catch (error) {
+  } catch {
     return refuse(
       request,
       target,
-      `The stored gRPC message is not valid JSON: ${error instanceof Error ? error.message : String(error)}`,
+      `The stored gRPC message is not valid JSON: ${describeJsonParseFailure(rawMessage)}`,
       warnings,
     );
   }
@@ -404,17 +405,28 @@ export async function executeGrpcRequest(
     }
   }
 
+  const metadataRecord = transportHeaders(buildMetadata(request, subst), headers, metadataChanges);
+  const metadata = new grpc.Metadata();
+  for (const [name, value] of Object.entries(metadataRecord)) {
+    try {
+      metadata.set(name, value);
+    } catch {
+      // The library's own message quotes the value, which can be a credential.
+      return refuse(
+        request,
+        target,
+        `The gRPC metadata entry "${name}" cannot be sent: its name or value holds a line break or `
+          + 'another character that is not allowed, or its name ends with "-bin", which takes binary values only',
+        warnings,
+      );
+    }
+  }
+
   const client = new grpc.Client(
     addresses.length > 0 ? checkedTarget(addresses, checked.port) : checked.host,
     credentials,
     options,
   );
-
-  const metadataRecord = transportHeaders(buildMetadata(request, subst), headers, metadataChanges);
-  const metadata = new grpc.Metadata();
-  for (const [name, value] of Object.entries(metadataRecord)) {
-    metadata.set(name, value);
-  }
 
   const startedAt = Date.now();
   const outcome = await new Promise<{ detail: GrpcResultDetail; body?: string }>((resolve) => {

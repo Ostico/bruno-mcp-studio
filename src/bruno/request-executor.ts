@@ -48,6 +48,7 @@ import {
   type RunCookieJar,
 } from './cookie-jar.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
+import { withHeaderCheck } from './request-headers.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { buildMetadata, executeGrpcRequest } from './grpc-transport.js';
@@ -565,7 +566,7 @@ async function executeSingleRequest(
 
   const dispatcherResult = await dispatcherFor(url, urlCheck.addresses);
 
-  const fetchFn = dispatcherResult ? dispatcherResult.fetch : fetch;
+  const fetchFn = withHeaderCheck(dispatcherResult ? dispatcherResult.fetch : fetch);
   if (dispatcherResult) {
     (fetchOpts as { dispatcher?: unknown }).dispatcher = dispatcherResult.dispatcher;
   }

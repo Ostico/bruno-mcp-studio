@@ -859,7 +859,7 @@ export async function executeWebsocketRequest(
     result: {
       name: request.info.name,
       method: 'WS',
-      url: redactUrl(dialUrl),
+      url: redactUrl(dialUrl, disposition.outcome === 'query' ? [disposition.key] : []),
       // The refusal sentinel, as for gRPC: the session's own outcome is in
       // `websocket`, and its presence is what says the socket was opened at all.
       status: 0,

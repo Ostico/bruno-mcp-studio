@@ -153,3 +153,27 @@ export function replaceContentType(
   }
   if (value !== null) headers['Content-Type'] = value;
 }
+
+/**
+ * `fetch`, refusing a header value it cannot send by the header's name.
+ *
+ * Its own error quotes the whole value, and that error goes back to the caller:
+ * a token pasted with a line break in it would go with it. `Headers` decides, so
+ * nothing is refused here that `fetch` would have sent.
+ */
+export function withHeaderCheck(send: typeof fetch): typeof fetch {
+  return (input, init) => {
+    for (const [name, value] of Object.entries((init?.headers ?? {}) as Record<string, string>)) {
+      // Outside the try: an invalid name is reported as it is.
+      const probe = new Headers([[name, '']]);
+      try {
+        probe.set(name, value);
+      } catch {
+        throw new Error(
+          `the value of header "${name}" holds a line break or another character that cannot be sent`,
+        );
+      }
+    }
+    return send(input, init);
+  };
+}

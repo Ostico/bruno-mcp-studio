@@ -28,7 +28,11 @@ const registerResolver = jest.fn();
 
 class FakeMetadata {
   private readonly map: Record<string, string> = {};
-  set(name: string, value: string) { this.map[name] = value; }
+  set(name: string, value: string) {
+    // The real one quotes the value it refuses.
+    if (/[^\x20-\x7e]/.test(value)) throw new Error(`Metadata string value "${value}" contains illegal characters`);
+    this.map[name] = value;
+  }
   getMap() { return this.map; }
 }
 
@@ -359,6 +363,23 @@ describe('what is refused before any channel is built', () => {
       expect(clientCalls).toHaveLength(0);
     },
   );
+
+  it('names the metadata entry it cannot send, without its value', async () => {
+    const result = await call('grpc://127.0.0.1:50051', {
+      metadata: [{ name: 'x-fine', value: 'ok' }, { name: 'authorization', value: 'Bearer SUPERSECRET\nx' }],
+    });
+    expect(result.error).toContain('metadata entry "authorization"');
+    expect(result.url).toBe('grpc://127.0.0.1:50051');
+    expect(JSON.stringify(result)).not.toContain('SUPERSECRET');
+    expect(clientCalls).toHaveLength(0);
+  });
+
+  it('gives the position of a fault in the message, without its text', async () => {
+    const result = await call('grpc://127.0.0.1:50051', {
+      messages: [{ name: 'a', content: '{"text": SUPERSECRET}' }],
+    });
+    expect(result.error).toBe('The stored gRPC message is not valid JSON: InvalidSymbol at offset 9');
+  });
 
   it('refuses a digest credential rather than calling bare', async () => {
     const result = await call('grpc://127.0.0.1:50051', {
