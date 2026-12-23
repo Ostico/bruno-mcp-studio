@@ -144,16 +144,17 @@ describe('Environment Loader', () => {
       expect(vars.get('blank')).toBe('');
     });
 
-    it('should return an empty map when the environment file is missing', async () => {
-      const vars = await loadEnvironment(tempDir, 'nonexistent');
-      expect(vars).toBeInstanceOf(Map);
-      expect(vars.size).toBe(0);
+    it('refuses an environment with no file, saying where it looked', async () => {
+      await expect(loadEnvironment(tempDir, 'stagin')).rejects.toThrow(
+        'Environment "stagin" does not exist: there is no environments/stagin.yml or '
+          + `environments/stagin.bru in ${tempDir}`,
+      );
     });
 
-    it('should return an empty map when environments directory does not exist', async () => {
-      const vars = await loadEnvironment('/tmp/no-such-collection-path-xyz', 'dev');
-      expect(vars).toBeInstanceOf(Map);
-      expect(vars.size).toBe(0);
+    it('refuses it the same way when there is no environments directory', async () => {
+      await expect(loadEnvironment('/tmp/no-such-collection-path-xyz', 'dev')).rejects.toThrow(
+        /Environment "dev" does not exist/,
+      );
     });
 
     it('should return an empty map when YAML has no variables array', async () => {
@@ -279,7 +280,7 @@ describe('Environment Loader', () => {
 
       it('reads a path that runs through a file as an absent environment', async () => {
         await fs.writeFile(join(tempDir, 'environments'), '');
-        expect((await loadEnvironment(tempDir, 'dev')).size).toBe(0);
+        await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(/does not exist/);
       });
     });
 

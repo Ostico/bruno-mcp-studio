@@ -425,7 +425,8 @@ By default nothing stops a run early. A request that fails, a file that will not
 
 ### Stopping at the first failure
 
-`bail: true` stops the run at the first request that fails or whose tests fail. Twenty-three
+`bail: true` stops the run at the first request that fails or whose tests fail, or at the first
+group that cannot run. Twenty-three
 requests behind a login that stopped working is twenty-three failures for one cause, and the
 cause is the least visible of them.
 
@@ -454,8 +455,9 @@ run itself gains a `bail` object:
 }
 ```
 
-`reason` is either `request failure` (nothing came back) or `test failure` (it came back and a
-check failed). Later groups are skipped whole.
+`reason` is `request failure` (nothing came back), `test failure` (it came back and a check
+failed) or `group failure` (the group could not run, for example because its environment did not
+load; `at` is then the group). Later groups are skipped whole.
 
 Nothing cancels a request already in flight. With `parallel`, or with a group of its own that
 runs concurrently, the requests that had already started still finish and are reported
@@ -691,7 +693,7 @@ variables:
 
 The tools take variables as a flat object (`{"baseUrl": "..."}`) and write that array for you.
 
-`{{name}}` is substituted into urls, headers, bodies and auth. Disabled variables are skipped; unresolved ones are left as written and named in the run's warnings. An environment file that is there but cannot be read or parsed fails its group before any request is sent.
+`{{name}}` is substituted into urls, headers, bodies and auth. Disabled variables are skipped; unresolved ones are left as written and named in the run's warnings. An environment that does not exist, or whose file cannot be read or parsed, fails its group before any request is sent.
 
 Precedence, lowest first: collection variables → environment file → run `variables` → folder variables, the nearest folder winning → a request's own `vars` → `data` / `dataFile` row → `bru.setVar` during the run. A folder variable therefore beats a run variable of the same name, as it does with Bruno's `--env-var`. The order is Bruno's except for the last pair: there a data row beats `bru.setVar`.
 

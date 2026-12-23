@@ -377,6 +377,31 @@ describe('HTML report', () => {
     });
   });
 
+  it('shows a group that failed before its first request as an error', () => {
+    // Without an entry the page shows no failure for a run that failed.
+    const html = renderHtmlReport(
+      runResult({
+        groups: [
+          group({ name: 'alice', results: [], error: 'Environment "staging" does not exist' }),
+          group({ index: 1, results: [], error: 'it stopped' }),
+        ],
+      }),
+      COLLECTION,
+      COMPLETED_AT,
+    );
+
+    const payload = htmlPayload(html);
+    expect(payload.results[0]!.results).toHaveLength(1);
+    expect(payload.results[0]!.results[0]).toMatchObject({
+      name: 'alice',
+      status: 'error',
+      error: 'Environment "staging" does not exist',
+    });
+    expect(payload.results[0]!.results[0]).not.toHaveProperty('skipped');
+    expect(payload.results[0]!.summary.errorRequests).toBe(1);
+    expect(payload.results[1]!.results[0]).toMatchObject({ name: 'group 1', error: 'it stopped' });
+  });
+
   it('marks an errored request as errored and names it by what it has', () => {
     // No response body, no file path, and an error instead of a status: the
     // shape a connection failure produces. Upstream reads `status: 'error'` to

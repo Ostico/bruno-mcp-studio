@@ -354,6 +354,21 @@ describe('scripts that steer the run', () => {
     expect(result.summary.failed).toBe(1);
     expect(mockFetch).not.toHaveBeenCalled();
   });
+
+  it('bail stops at a group that never stops jumping', async () => {
+    await files({ ...manifest, 'a.bru': bru('A', 1, { seen: 'x', before: 'x' }), 'b.bru': bru('B', 2, { seen: 'x' }) });
+    const scriptRunner = {
+      runPreRequestScript: async () => ({ variables: {}, mutations: {}, flow: { nextRequest: 'A', skip: true } }),
+      runScript: jest.fn(),
+    } as unknown as typeof TestRunner;
+    const result = await run({
+      scriptRunner,
+      bail: true,
+      groups: [{ name: 'endless', requests: ['a.bru'] }, { name: 'next', requests: ['b.bru'] }],
+    });
+    expect(result.bail).toEqual({ reason: 'group failure', at: 'endless', group: 0, skipped: 1 });
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
 });
 
 it('a declared assertion and a post-response variable can use a generator', async () => {

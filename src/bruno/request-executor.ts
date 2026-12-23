@@ -1068,8 +1068,18 @@ export class RequestExecutor {
     // released — or told it never will be — whether that group finished, threw,
     // or never started because of its own gate.
     const runGroupTracked = async (group: ResolvedGroup): Promise<GroupRunResult> => {
+      const recordGroupBail = (): void => {
+        if (options?.bail === true && bail === undefined) {
+          bail = { reason: 'group failure', at: group.name ?? `group ${group.index}`, group: group.index };
+        }
+      };
       try {
-        return await runGroup(group);
+        const result = await runGroup(group);
+        if (result.error !== undefined) recordGroupBail();
+        return result;
+      } catch (reason) {
+        recordGroupBail();
+        throw reason;
       } finally {
         gates.recordGroupEnd(group);
       }

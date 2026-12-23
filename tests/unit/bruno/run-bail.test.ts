@@ -256,6 +256,70 @@ describe('stopping at a request that never got an answer', () => {
   });
 });
 
+describe('stopping at a group that could not run', () => {
+  const groups = [
+    { name: 'first', requests: ['Login.yml'], environment: 'gone' },
+    { name: 'second', requests: ['Second.yml', 'Third.yml'] },
+  ];
+
+  it('does not start the groups after it', async () => {
+    setupFs(THREE_FILES);
+    mockFetch.mockResolvedValue(okResponse());
+
+    const result = await RequestExecutor.executeCollection('/c', {
+      bail: true,
+      scriptRunner: runnerFailingOn(() => false),
+      groups,
+    });
+
+    expect(mockFetch).not.toHaveBeenCalled();
+    expect(result.bail).toEqual({ reason: 'group failure', at: 'first', group: 0, skipped: 2 });
+    expect(result.summary).toMatchObject({ failed: 1, passed: 0, skipped: 2 });
+  });
+
+  it('names a group without a name by its index', async () => {
+    setupFs(THREE_FILES);
+
+    const result = await RequestExecutor.executeCollection('/c', {
+      bail: true,
+      scriptRunner: runnerFailingOn(() => false),
+      groups: groups.map(({ name: _name, ...group }) => group),
+    });
+
+    expect(result.bail?.at).toBe('group 0');
+  });
+
+  it('reports the first of two groups that could not run', async () => {
+    setupFs(THREE_FILES);
+
+    const result = await RequestExecutor.executeCollection('/c', {
+      bail: true,
+      parallel: true,
+      scriptRunner: runnerFailingOn(() => false),
+      groups: groups.map((group) => ({ ...group, environment: 'gone' })),
+    });
+
+    expect(result.groups.map((group) => group.error)).toEqual([
+      expect.stringContaining('does not exist'),
+      expect.stringContaining('does not exist'),
+    ]);
+    expect(result.bail?.at).toBe('first');
+  });
+
+  it('runs them when bail is off', async () => {
+    setupFs(THREE_FILES);
+    mockFetch.mockResolvedValue(okResponse());
+
+    const result = await RequestExecutor.executeCollection('/c', {
+      scriptRunner: runnerFailingOn(() => false),
+      groups,
+    });
+
+    expect(mockFetch).toHaveBeenCalledTimes(2);
+    expect(result.bail).toBeUndefined();
+  });
+});
+
 describe('stopping across groups', () => {
   it('does not start the groups after the one that failed', async () => {
     setupFs(THREE_FILES);

@@ -109,8 +109,10 @@ function yamlErrorPosition(error: unknown): string {
 }
 
 /**
- * The variables of one environment. An environment with no file has none; a file
- * that cannot be read or parsed is an error.
+ * The variables of one environment.
+ *
+ * Throws when it has no file, or one that cannot be read or parsed: whoever named
+ * it expects its variables, and a misspelled name gives none of them.
  */
 export async function loadEnvironment(
   collectionPath: string,
@@ -189,7 +191,11 @@ async function loadBruEnvironment(
   const file = `${envName}.bru`;
   const content = await readEnvironmentFile(collectionPath, envName, file);
   if (content === undefined) {
-    return new Map();
+    throw new Error(
+      `Environment "${envName}" does not exist: there is no environments/${envName}.yml or `
+        + `environments/${file} in ${collectionPath}. To run a subfolder with an environment `
+        + 'of its collection, pass the collection as collectionRoot.',
+    );
   }
 
   let variables: EnvVariable[];

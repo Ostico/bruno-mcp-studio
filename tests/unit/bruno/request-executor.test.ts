@@ -706,29 +706,20 @@ describe('RequestExecutor', () => {
       expect(result.groups[0]!.results[0].tests[0].error).toBeDefined();
     });
 
-    it('should proceed with empty vars when environment is missing', async () => {
+    it('sends nothing when the environment does not exist', async () => {
       setupFsReaddir(['Get Users.yml']);
-      setupFsReadFile({
-        'Get Users.yml': GET_REQUEST_YAML,
-        // No env file — loadEnvironment returns empty map
-      });
+      setupFsReadFile({ 'Get Users.yml': GET_REQUEST_YAML });
       setupFsStat(['/test-collection']);
-
-      mockFetch.mockResolvedValueOnce(
-        createMockResponse({ users: [] }),
-      );
 
       const result = await RequestExecutor.executeCollection(
         '/test-collection',
         { scriptRunner: TestRunner, environment: 'nonexistent' }
       );
 
-      expect(result.summary.total).toBe(1);
-      expect(result.summary.passed).toBe(1);
-
-      // URL should still have unsubstituted variables
-      const calledUrl = mockFetch.mock.calls[0][0];
-      expect(calledUrl).toBe('{{base_url}}/api/users');
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(result.groups[0]!.error).toContain('Environment "nonexistent" does not exist');
+      expect(result.summary.failed).toBe(1);
+      expect(result.summary.passed).toBe(0);
     });
 
     it('should work with no environment specified', async () => {
