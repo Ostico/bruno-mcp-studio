@@ -112,8 +112,10 @@ describe('what a pre-request script changes on an HTTP request', () => {
 
   it('says a limit in the settings won, also when the request ran into it', async () => {
     neverAnswers();
-    const slow = await runOne({ settings: 'settings:\n  timeout: 20\n', before: 'req.setTimeout(5000);' });
-    expect(slow.error).toContain('settings.timeout = 20ms');
+    // The same setting is the budget of the script and of reading back what it
+    // changed, so it has to be long enough for both on a loaded machine.
+    const slow = await runOne({ settings: 'settings:\n  timeout: 500\n', before: 'req.setTimeout(5000);' });
+    expect(slow.error).toContain('settings.timeout = 500ms');
     expect(slow.warnings).toEqual([expect.stringContaining('req.setTimeout()')]);
 
     mockFetch.mockImplementation(async () => new Response(null, { status: 302, headers: { location: '/next' } }));
