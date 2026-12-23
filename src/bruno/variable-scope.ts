@@ -39,6 +39,7 @@ function pathKeys(path: string): string[] {
 
 export class VariableScope extends Map<string, string> {
   private readonly nested = new Map<string, unknown>();
+  private readonly verbatim = new Set<string>();
 
   /** What each file layer declared, also where a stronger layer covers it. */
   readonly layers = {
@@ -61,14 +62,42 @@ export class VariableScope extends Map<string, string> {
   }
 
   setNested(name: string, value: unknown): void {
-    super.set(name, this.expand(asText(value)));
+    this.set(name, this.expand(asText(value)));
     this.nested.set(name, value);
   }
 
   /** A plain value replaces a nested one whole: its paths go with it. */
   override set(name: string, value: string): this {
     this.nested.delete(name);
+    this.verbatim.delete(name);
     return super.set(name, value);
+  }
+
+  /**
+   * A value a script gave, often out of a response. It is text to insert and never
+   * a template, so nothing may expand the placeholders it holds. An object can
+   * still be read by path.
+   */
+  setVerbatim(name: string, value: unknown): void {
+    this.set(name, asText(value));
+    if (typeof value !== 'string') this.nested.set(name, value);
+    this.verbatim.add(name);
+  }
+
+  /** What scripts gave, by name, with objects as they are. */
+  get verbatimValues(): [string, unknown][] {
+    return Array.from(this.verbatim, (name) => [name, this.nested.get(name) ?? super.get(name)]);
+  }
+
+  /** Whether `get` answers with something a script gave, a path into an object included. */
+  isVerbatim(name: string): boolean {
+    return this.verbatim.has(super.has(name) ? name : pathKeys(name)[0]!);
+  }
+
+  override delete(name: string): boolean {
+    this.nested.delete(name);
+    this.verbatim.delete(name);
+    return super.delete(name);
   }
 
   /** An exact name first, as upstream does, then a path into a nested value. */
@@ -84,6 +113,7 @@ export class VariableScope extends Map<string, string> {
       if (!Object.hasOwn(Object(value), key)) return undefined;
       value = (value as Record<string, unknown>)[key];
     }
-    return value === undefined ? undefined : this.expand(asText(value));
+    if (value === undefined) return undefined;
+    return this.verbatim.has(root!) ? asText(value) : this.expand(asText(value));
   }
 }

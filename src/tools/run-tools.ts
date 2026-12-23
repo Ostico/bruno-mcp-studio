@@ -98,7 +98,7 @@ const RUN_COLLECTION_DESCRIPTION = [
     'after comes back skipped: true, skipReason "bail", counted in summary.skipped and in neither passed nor ' +
     'failed; the run carries a bail object naming the reason, the request it stopped at and how many were ' +
     'skipped. Nothing cancels a request in flight, so under parallel the ones already started still finish ' +
-    'and are reported normally.',
+    'and are reported normally. One a script skipped or jumped over has skipReason "script".',
   'REPORT FILES: report also writes the run to disk — JUnit XML for CI, HTML for a person — at a path ' +
     'inside the collection; what was written comes back under reports.',
   `${SSRF_CONTRACT}`,

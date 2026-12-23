@@ -62,6 +62,22 @@ describe('a gate asked about a group that has already got there', () => {
   });
 });
 
+describe('a gate on a group that runs in order', () => {
+  it('goes by the furthest position, not by how many requests ran', async () => {
+    const gates = registryOver();
+    let opened = false;
+    const waiting = gates.waitFor({ group: 'listener', requestsCompleted: 2 }).then(() => { opened = true; });
+    for (let i = 0; i < 5; i++) gates.recordCompletion(listener, 1);
+    await new Promise<void>((resolve) => { setImmediate(resolve); });
+    expect(opened).toBe(false);
+
+    gates.recordCompletion(listener, 3);
+    await waiting;
+    gates.recordCompletion(listener, 1);
+    await expect(gates.waitFor({ group: 'listener', requestsCompleted: 3 })).resolves.toBeUndefined();
+  });
+});
+
 describe('a gate asked about a group that has ended', () => {
   it('fails rather than waiting for a completion that cannot come', async () => {
     const gates = registryOver();

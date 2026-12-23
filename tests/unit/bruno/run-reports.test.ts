@@ -160,6 +160,13 @@ describe('JUnit XML', () => {
     expect(xml).not.toContain('No checks registered');
   });
 
+  it('says a script is why a request never ran', () => {
+    const skipped = {
+      groups: [group({ results: [request({ tests: [], status: 0, skipped: true, skipReason: 'script' })] })],
+    };
+    expect(junit(skipped)).toContain('message="A script skipped this request or sent the run past it"');
+  });
+
   it('gives a request file that would not parse a suite of its own', () => {
     const xml = junit({
       parseErrors: 1,

@@ -13,8 +13,8 @@
  * path, a run that needs a credential can only get it by committing it to the
  * collection's own git repository.
  *
- * Nothing here reaches disk. There is no `bru.setEnvVar` in the sandbox and
- * `VariableStore` is not persisted between runs, so an injected value lives in
+ * Nothing here reaches disk. `bru.setEnvVar` writes to the group's `VariableStore`,
+ * which is not persisted between runs, so an injected value lives in
  * the run's variable map and nowhere else. Upstream needs a separate
  * `envVarOverrides` map to keep an injected value from being written back by
  * the persistence layer; there is no write-back path here to guard.

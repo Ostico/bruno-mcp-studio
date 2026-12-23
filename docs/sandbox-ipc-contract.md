@@ -90,16 +90,17 @@ answers `bru.getVar` from what a script set and `bru.getEnvVar` from the
 environment; this server widens `getVar` to resolve environment and collection
 variables as well, so aliasing `getEnvVar` onto the same store would let a
 runtime variable of the same name silently change its answer. The narrower field
-is what keeps the two accessors independent, and it is why there is no
-`setEnvVar` to send in the other direction — nothing here writes an environment
-file.
+is what keeps the two accessors independent. What `bru.setEnvVar` writes comes back
+in the result's `environment`, kept for the rest of the group; nothing here writes an
+environment file.
 
 `scope` answers the accessors that ask about one layer: `getCollectionVar`,
 `getFolderVar`, `getRequestVar`, `getProcessEnv` (the collection's `.env` file, never
 this process's environment), and `hasVar`/`deleteVar`, which need to know what
 scripts set (`runtime`) and which authored values that covers (`hidden`). It also
-carries the environment's and the collection's names and the collection's path. A
-deleted variable comes back in the result's `variables` as `null`.
+carries the environment's and the collection's names, the collection's path, and
+`iteration`: which data row this is, out of how many, and the row. A deleted variable
+comes back in the result's `variables` as `null`.
 
 On a test job `request` is read-only in effect: a setter changes what the script
 sees, and nothing is sent back.
@@ -128,6 +129,16 @@ The reply is discriminated by the same `kind` the job carried. The result
 payloads (`PreRequestScriptResult`, `ScriptResult`, `TestResult`) are defined in
 `src/bruno/types.ts` and are unchanged by the migration — the parent hands the
 `result` straight back to its callers.
+
+Both payloads can also carry what a script did beyond `variables`, each part only when
+there is something in it:
+
+- `environment` and `collection`: the variables written with `bru.setEnvVar` and
+  `bru.setCollectionVar`, as JSON values, `null` for a removed one.
+- `flow`: `nextRequest` (a name, or `null` to end the group), `stop` and `skip`.
+
+The sandbox only records these. The parent checks their shape, since a script can
+tamper with them, and then acts on them.
 
 `runJob(job): SandboxJobResult` in `src/bruno/sandbox-worker.ts` is the single
 implementation of this dispatch. It is pure and synchronous, runs entirely under

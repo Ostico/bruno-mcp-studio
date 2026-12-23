@@ -13,8 +13,8 @@
  * variables in its JSON reporter, and `bruno-cli/src/utils/persist-variables.js`
  * states outright that runtime vars are intentionally not persisted because they
  * are ephemeral by definition. Its way out is `bru.setEnvVar`, which writes to
- * the environment file on disk; this sandbox has no such function, and nothing
- * here writes anything anywhere.
+ * the environment file on disk; here it lasts for the group, and nothing is
+ * written anywhere.
  *
  * WHAT COMES BACK, AND WHY VALUES ARE OPT-IN BY NAME
  *

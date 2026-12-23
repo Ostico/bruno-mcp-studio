@@ -70,8 +70,8 @@ export interface RequestExecutionResult {
   /** Present only for a WebSocket session that actually opened. */
   websocket?: WebsocketResultDetail;
   /**
-   * Set for a request that never ran because `bail` stopped the run at an
-   * earlier failure.
+   * Set for a request that never ran, because `bail` stopped the run at an
+   * earlier failure or because a script said so.
    *
    * A skipped result is neither a pass nor a failure. It is counted in
    * `CollectionRunSummary.skipped` and in neither of the other two, because
@@ -84,10 +84,11 @@ export interface RequestExecutionResult {
    */
   skipped?: true;
   /**
-   * Why it was skipped. One value today; named rather than implied so that a
-   * second reason cannot arrive and silently inherit this one's meaning.
+   * Why it was skipped. `script` covers a request that skipped itself with
+   * `bru.runner.skipRequest()` and one the group's scripts jumped over or stopped
+   * before.
    */
-  skipReason?: 'bail';
+  skipReason?: 'bail' | 'script';
 }
 
 /**
@@ -125,8 +126,8 @@ export interface CollectionRunSummary {
    */
   requestsWithoutTests: number;
   /**
-   * Requests that never ran because `bail` stopped the run. Absent when nothing
-   * was skipped, so a run without `bail` reads exactly as it did before.
+   * Requests that never ran, because of `bail` or of a script. Absent when nothing
+   * was skipped, so an ordinary run reads exactly as it did before.
    *
    * Outside `total`, `passed` and `failed`, all three of which are about
    * requests that were evaluated. `passed + failed === total` therefore still
@@ -168,7 +169,8 @@ export interface GroupRunResult {
   /** References that resolved to nothing. Absent when everything resolved. */
   missingRequests?: string[];
   /**
-   * Every variable name a script set with `bru.setVar` in this group, sorted.
+   * Every variable name a script set in this group, sorted, whichever of
+   * `bru.setVar`, `bru.setEnvVar` and `bru.setCollectionVar` it used.
    * Absent when no script set anything.
    *
    * Names come back unasked because they are already readable in the

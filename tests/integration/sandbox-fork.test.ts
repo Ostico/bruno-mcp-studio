@@ -150,6 +150,19 @@ describe('sandbox fork (real child)', () => {
     expect(out.results).toEqual([{ description: 'passes', status: 'pass' }]);
   });
 
+  it('carries what a script wrote and where it sent the run back from the child', async () => {
+    const outcome = await createForkingScriptRunner(workerPath).runPreRequestScript(
+      'bru.setEnvVar("id", bru.interpolate("{{$guid}}")); bru.setCollectionVar("o", { a: 1 });'
+        + ' bru.deleteEnvVar("gone"); bru.setNextRequest(null);',
+      { url: 'https://example.test', method: 'GET', headers: {}, body: null },
+      { envVariables: { gone: 'x' } },
+    );
+
+    expect(outcome.environment).toEqual({ id: expect.stringMatching(/^[0-9a-f-]{36}$/), gone: null });
+    expect(outcome.collection).toEqual({ o: { a: 1 } });
+    expect(outcome.flow).toEqual({ nextRequest: null });
+  });
+
   it('carries the scope and the request to the child, and header removals back', async () => {
     const runner = createForkingScriptRunner(workerPath);
     const request = { url: 'https://example.test/a', method: 'GET', headers: { 'X-Own': '1' }, body: null, name: 'Forked' };

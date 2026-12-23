@@ -14,10 +14,11 @@
  * ceiling.
  */
 
-import { substitute } from './env-loader.js';
+import { expandDynamicVariables } from './dynamic-variables.js';
 import type { RootChain } from './collection-roots.js';
 import type { BruVar, BruVarSets, SandboxAssertion, YamlRequest, YamlVar, YamlVars } from './types.js';
 import { VariableScope, type DataRow } from './variable-scope.js';
+import type { WrittenLayers } from './variable-store.js';
 
 /**
  * Every authored variable in scope for one request, weakest first:
@@ -57,21 +58,60 @@ export function scopeVariables(
   roots?: RootChain,
   row: DataRow = {},
 ): VariableScope {
+  return variableLayers(environment, request, roots, row)();
+}
+
+/**
+ * The same, for a request whose scripts can write into the environment and the
+ * collection's variables: call the result again after a script to get the layers
+ * with what it wrote. The generators run here, once, whatever the number of calls.
+ */
+export function variableLayers(
+  environment: Map<string, string>,
+  request: YamlRequest,
+  roots?: RootChain,
+  row: DataRow = {},
+): (written?: WrittenLayers) => VariableScope {
+  const settle = (vars: YamlVar[] = []): YamlVar[] => vars
+    .filter(({ disabled }) => disabled !== true)
+    .map((entry) => ({ ...entry, value: expandDynamicVariables(entry.value) }));
+  const collection = settle(roots?.collectionVars);
+  const folder = settle(roots?.folderVars);
+  const own = settle(request.vars?.preRequest);
+  return (written) => layerVariables({ collection, environment, folder, request: own, row, roots, written });
+}
+
+function layerVariables({ collection, environment, folder, request, row, roots, written }: {
+  collection: YamlVar[];
+  environment: Map<string, string>;
+  folder: YamlVar[];
+  request: YamlVar[];
+  row: DataRow;
+  roots?: RootChain;
+  written?: WrittenLayers;
+}): VariableScope {
   const scope = new VariableScope();
-  const layer = (own: Map<string, string>, vars: YamlVar[] = []): void => {
-    for (const { name, value, disabled } of vars) {
-      if (disabled === true) continue;
-      const below = scope.get(name);
-      const settled = substitute(value, new Map(below === undefined ? [] : [[name, below]]));
+  const layer = (own: Map<string, string>, vars: YamlVar[]): void => {
+    for (const { name, value } of vars) {
+      const settled = withValueBelow(scope, name, value);
       scope.set(name, settled);
       own.set(name, settled);
     }
   };
 
-  layer(scope.layers.collection, roots?.collectionVars);
-  for (const [name, value] of environment) scope.set(name, value);
-  layer(scope.layers.folder, roots?.folderVars);
-  layer(scope.layers.request, request.vars?.preRequest);
+  layer(scope.layers.collection, collection);
+  for (const [name, value] of written?.collection ?? []) {
+    if (value === null) scope.delete(name);
+    else scope.setVerbatim(name, value);
+  }
+  for (const [name, value] of environment) {
+    if (!written?.environment.has(name)) scope.set(name, value);
+  }
+  for (const [name, value] of written?.environment ?? []) {
+    if (value !== null) scope.setVerbatim(name, value);
+  }
+  layer(scope.layers.folder, folder);
+  layer(scope.layers.request, request);
   for (const [name, value] of Object.entries(row)) {
     if (typeof value === 'string') scope.set(name, value);
     else scope.setNested(name, value);
@@ -80,6 +120,22 @@ export function scopeVariables(
     scope.set(`process.env.${name}`, value);
   }
   return scope;
+}
+
+/**
+ * `host: {{host}}/v2`, with the value the layer below gives to `host`.
+ *
+ * One a script wrote cannot be pasted in, since what surrounds it is a template and
+ * would be expanded with it. It is kept under a name of its own instead, which no
+ * file can write, and the placeholder points there.
+ */
+function withValueBelow(scope: VariableScope, name: string, value: string): string {
+  const below = scope.get(name);
+  if (below === undefined || !value.includes(`{{${name}}}`)) return value;
+  if (!scope.isVerbatim(name)) return value.replaceAll(`{{${name}}}`, () => below);
+  const kept = `${name}\0below`;
+  scope.setVerbatim(kept, below);
+  return value.replaceAll(`{{${name}}}`, () => `{{${kept}}}`);
 }
 
 /**

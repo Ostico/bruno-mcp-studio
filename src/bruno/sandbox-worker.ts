@@ -15,6 +15,15 @@ import {
 import { SANDBOX_BASE64_LIB } from './sandbox-base64.js';
 import { SANDBOX_EXPECT_LIB } from './sandbox-expect-lib.js';
 import { readSandboxJson } from './sandbox-json.js';
+import {
+  SANDBOX_BRU_LIB,
+  buildSeedEnvVarsScript,
+  buildSeedScopeScript,
+  buildSeedVarsScript,
+  extractBruEffects,
+  extractBruVars,
+} from './sandbox-bru-lib.js';
+import { sandboxGeneratorsLib } from './sandbox-generators.js';
 import { buildReqScript, extractReqMutations } from './sandbox-req-lib.js';
 import { SANDBOX_CLOCK_LIB, runScriptWithClock } from './sandbox-clock.js';
 import { sandboxQueryLib } from './sandbox-query.js';
@@ -199,6 +208,19 @@ if (__resData.session) {
   res.sessionTruncated = __resData.session.truncated === true;
 }
 
+// Only what this script recorded so far, and only for the script itself: the
+// declared assertions run after it, so they are not among these.
+bru.getTestResults = function() {
+  var results = __results.filter(function(r) { return r.status !== 'pending'; }).map(function(r) {
+    return { status: r.status, description: r.description, error: r.error };
+  });
+  var passed = results.filter(function(r) { return r.status === 'pass'; }).length;
+  return Promise.resolve({
+    summary: { total: results.length, passed: passed, failed: results.length - passed, skipped: 0 },
+    results: results
+  });
+};
+
 var __pending = 0;
 
 function __errMessage(e) {
@@ -241,246 +263,6 @@ var test = function(description, callback) {
   );
 };
 `;
-}
-
-/**
- * JS source that defines the `bru` variable store INSIDE the sandbox realm.
- *
- * Security-critical. bru.setVar/getVar must NOT be host-realm closures. A
- * function created in the host realm carries host intrinsics on its prototype
- * chain, so from inside the sandbox `bru.setVar.constructor` is the host
- * Function constructor — and codeGeneration.strings:false only governs the
- * context realm, not the host one. That left a full escape:
- *
- *   bru.setVar.constructor("return globalThis")().process.env
- *
- * would hand sandboxed script the host global and read the server's
- * environment. Defining bru in-context makes its .constructor the context's
- * own Function, which strings:false does block.
- *
- * The store itself stays inside a closure so script cannot name it, and it is
- * read back as a JSON string rather than as an object: see extractBruVars for
- * why handing the host a script-controlled object is its own vulnerability.
- */
-const SANDBOX_BRU_LIB = `
-(function() {
-  // Two stores, deliberately separate:
-  //   store   - everything the script can READ via getVar: the external
-  //             env/collection variables seeded by __bruSeed PLUS the script's
-  //             own writes.
-  //   written - only what the script itself set via setVar.
-  // __bruDump returns 'written', never the seeds, so an external variable a
-  // script merely read is not echoed back as if the script had produced it.
-  // That keeps a seeded secret out of the propagated result set, and stops a
-  // read-only script from silently re-emitting the whole environment.
-  var store = Object.create(null);
-  var written = Object.create(null);
-  //   envStore - the environment layer alone, read by getEnvVar/hasEnvVar.
-  // Its values are also in 'store', because this server's getVar deliberately
-  // resolves the environment too. It is kept apart so a runtime variable that
-  // shadows an environment variable of the same name cannot change what
-  // getEnvVar answers, which is how Bruno's two stores behave.
-  var envStore = Object.create(null);
-  var api = Object.create(null);
-  //   runtime  - what scripts have set: in earlier requests, seeded by
-  //              __bruSeedScope, and in this one.
-  //   hidden   - the authored value a runtime one of the same name covers, so
-  //              that deleting the runtime one brings it back.
-  //   scope    - the other layers and the names of things, one object each.
-  var runtime = Object.create(null);
-  var hidden = Object.create(null);
-  var scope = {};
-  function own(object, name) { return Object.prototype.hasOwnProperty.call(object, name); }
-  function layer(name) { return scope[name] || {}; }
-  function read(from, name) { return own(layer(from), name) ? layer(from)[name] : undefined; }
-  api.setVar = function(name, value) {
-    if (!own(runtime, name) && own(store, name)) { hidden[name] = store[name]; }
-    store[name] = value;
-    runtime[name] = value;
-    // JSON drops undefined, and then a variable set from a field the response
-    // does not have would keep the value an earlier request gave it.
-    written[name] = value === undefined ? null : value;
-  };
-  api.hasVar = function(name) { return own(runtime, name); };
-  // Written as null, which is how the run's store spells a removal.
-  api.deleteVar = function(name) {
-    if (!own(runtime, name)) { return; }
-    delete runtime[name];
-    delete store[name];
-    if (own(hidden, name)) { store[name] = hidden[name]; }
-    written[name] = null;
-  };
-  api.deleteAllVars = function() { Object.keys(runtime).forEach(api.deleteVar); };
-  api.getAllVars = function() { return Object.assign({}, runtime); };
-  api.getVar = function(name) { return store[name]; };
-  api.getEnvVar = function(name) { return envStore[name]; };
-  // Distinguishes an environment variable set to an empty string from one that
-  // was never set, which getEnvVar alone cannot: both read back as falsy.
-  api.hasEnvVar = function(name) { return own(envStore, name); };
-  api.getAllEnvVars = function() { return Object.assign({}, envStore); };
-  // One layer each, whatever overrides it for this request.
-  api.getCollectionVar = function(name) { return read('collection', name); };
-  api.hasCollectionVar = function(name) { return own(layer('collection'), name); };
-  api.getAllCollectionVars = function() { return Object.assign({}, layer('collection')); };
-  api.getFolderVar = function(name) { return read('folder', name); };
-  api.getRequestVar = function(name) { return read('request', name); };
-  // The collection's own .env file, not the environment of this process.
-  api.getProcessEnv = function(name) { return read('processEnv', name); };
-  api.getEnvName = function() { return scope.environmentName; };
-  api.getCollectionName = function() { return scope.collectionName; };
-  api.cwd = function() { return scope.collectionPath; };
-  // Bruno's name for a sandbox with no access to files or to Node.
-  api.isSafeMode = function() { return true; };
-  // No setEnvVar. A write would have to reach the environment file to mean what
-  // it means upstream, and nothing here writes one, so the honest surface is
-  // read-only rather than a setter whose effect vanishes with the process.
-  // Seed external variables the script may read. Populates 'store' only. Values
-  // arrive as a JSON string embedded in the per-job prelude source (see
-  // buildSeedVarsScript) and are parsed in-context, so no host object crosses
-  // the realm boundary. __proto__ is skipped so a hostile key cannot reshape
-  // the store's prototype. Malformed input is ignored rather than throwing,
-  // matching how the rest of the prelude degrades.
-  __bruSeed = function(json) {
-    var parsed;
-    try { parsed = JSON.parse(json); } catch (e) { return; }
-    if (parsed === null || typeof parsed !== 'object') { return; }
-    var keys = Object.keys(parsed);
-    for (var i = 0; i < keys.length; i++) {
-      if (keys[i] !== '__proto__') { store[keys[i]] = parsed[keys[i]]; }
-    }
-  };
-  // The same, for the environment layer. Populates 'envStore' only: the merged
-  // seed above already put these values within getVar's reach, and seeding them
-  // twice would say nothing new.
-  __bruSeedEnv = function(json) {
-    var parsed;
-    try { parsed = JSON.parse(json); } catch (e) { return; }
-    if (parsed === null || typeof parsed !== 'object') { return; }
-    var keys = Object.keys(parsed);
-    for (var i = 0; i < keys.length; i++) {
-      if (keys[i] !== '__proto__') { envStore[keys[i]] = parsed[keys[i]]; }
-    }
-  };
-  // The rest of what a script can ask about where it runs. Seeded after the
-  // merged variables, which already hold the runtime ones.
-  __bruSeedScope = function(json) {
-    scope = JSON.parse(json);
-    Object.assign(runtime, scope.runtime);
-    Object.assign(hidden, scope.hidden);
-  };
-  // Plain assignment, deliberately not "var". A top-level var creates a
-  // non-configurable global binding, which makes a user-level "let bru" a
-  // redeclaration SyntaxError; assignment creates a configurable property that
-  // user code can shadow, matching how bru behaved as a sandbox property.
-  bru = api;
-  __bruDump = function() { return JSON.stringify(written); };
-})();
-`;
-
-/**
- * Per-job JS source that seeds the sandbox variable store with external
- * (env/collection) variables so a script's bru.getVar can read them.
- * Emitted AFTER SANDBOX_BRU_LIB so __bruSeed is defined, and BEFORE the
- * user script so reads see the values.
- *
- * The variables cross as a JSON string literal, double-encoded: the inner
- * JSON.stringify produces the payload, the outer one turns it into a safely
- * escaped JS string literal. Even a value containing `");evil(` therefore stays
- * inside the string argument rather than becoming source. (Belt and braces: the
- * only realm it could reach is the already-locked sandbox.) Returns '' when
- * there is nothing to seed so the prelude is byte-identical to before for
- * scripts that need no variables.
- *
- * Built by the caller inside its try: JSON.stringify can throw on a BigInt or
- * circular value, which must surface as a failed script, not a rejected call.
- */
-function buildSeedVarsScript(variables?: Record<string, unknown>): string {
-  return buildSeedCall('__bruSeed', variables);
-}
-
-/**
- * The same for the environment layer, which `bru.getEnvVar` reads.
- *
- * A separate call rather than a second argument to the one above, so a job that
- * seeds no environment emits no environment seed at all and the prelude stays
- * byte-identical to what it was.
- */
-function buildSeedEnvVarsScript(envVariables?: Record<string, unknown>): string {
-  return buildSeedCall('__bruSeedEnv', envVariables);
-}
-
-function buildSeedScopeScript(scope?: ScriptScope): string {
-  return buildSeedCall('__bruSeedScope', scope);
-}
-
-function buildSeedCall(fn: string, variables?: object): string {
-  if (!variables) {
-    return '';
-  }
-  const keys = Object.keys(variables);
-  if (keys.length === 0) {
-    return '';
-  }
-  return `${fn}(${JSON.stringify(JSON.stringify(variables))});`;
-}
-
-/**
- * Best-effort read of the sandbox variable store.
- *
- * Security-critical, and the reason this does not simply read the object out
- * and spread it: any property access the host performs on a script-controlled
- * object runs script-supplied code — getters and Proxy traps — on the HOST
- * stack, after runInContext has returned and the V8 interrupt that implements
- * the timeout is no longer armed. A one-line spinning getter would hang the
- * process forever, with no timeout able to stop it.
- *
- * So the serialisation happens in-context, under the timeout, where a hostile
- * getter is interruptible; only a JSON string crosses back. JSON.parse then
- * yields plain data with no accessors, so nothing the caller does with the
- * result can execute sandbox code either.
- *
- * Safe on every exit path: a syntax error means the prelude never ran (returns
- * {}), while a runtime error or timeout leaves the store populated with
- * whatever was set before the throw, which the "preserve variables set before
- * an error" contract requires. A script that breaks __bruDump only loses its
- * own variables.
- */
-function extractBruVars(
-  context: vm.Context,
-  timeout: number,
-): Record<string, unknown> {
-  let json: unknown;
-  try {
-    json = vm.runInContext(
-      'typeof __bruDump === "function" ? __bruDump() : null',
-      context,
-      { timeout },
-    );
-  } catch {
-    return {};
-  }
-
-  if (typeof json !== 'string') {
-    return {};
-  }
-
-  try {
-    const parsed = JSON.parse(json) as Record<string, unknown>;
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) {
-      return {};
-    }
-    // Copy key by key, skipping __proto__ so the returned object cannot carry a
-    // prototype-shaped payload into whatever the caller merges it with.
-    const out: Record<string, unknown> = {};
-    for (const key of Object.keys(parsed)) {
-      if (key !== '__proto__') {
-        out[key] = parsed[key];
-      }
-    }
-    return out;
-  } catch {
-    return {};
-  }
 }
 
 /**
@@ -567,6 +349,8 @@ export function runPreRequestJob(
       const preludeScript = new vm.Script(
         SANDBOX_BRU_LIB +
           '\n' +
+          sandboxGeneratorsLib([script]) +
+          '\n' +
           // After the bru lib, which it extends with bru.sleep, and before the
           // user script, which may await it.
           SANDBOX_CLOCK_LIB +
@@ -612,6 +396,7 @@ export function runPreRequestJob(
 
       return {
         variables: extractBruVars(context, timeout),
+        ...extractBruEffects(context, timeout),
         mutations: extractReqMutations(context, Math.max(1, timeout - (Date.now() - started))),
       };
     } catch (error: unknown) {
@@ -621,6 +406,7 @@ export function runPreRequestJob(
 
       return {
         variables: context ? extractBruVars(context, timeout) : {},
+        ...(context ? extractBruEffects(context, timeout) : {}),
         mutations: {},
         error: isTimeout
           ? `Script execution timed out after ${timeout}ms`
@@ -735,6 +521,8 @@ export function runTestJob(
       // "let bru" or "let test" would be a redeclaration SyntaxError.
       const preludeScript = new vm.Script(
         SANDBOX_BRU_LIB +
+          '\n' +
+          sandboxGeneratorsLib([script, ...varPlans.map((v) => v.value), ...plans.map((p) => p.expression)]) +
           '\n' +
           SANDBOX_CLOCK_LIB +
           '\n' +
@@ -882,6 +670,7 @@ export function runTestJob(
       return {
         results,
         variables: extractBruVars(context, timeout),
+        ...extractBruEffects(context, timeout),
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     } catch (error: unknown) {
@@ -918,6 +707,7 @@ export function runTestJob(
           },
         ],
         variables: context ? extractBruVars(context, timeout) : {},
+        ...(context ? extractBruEffects(context, timeout) : {}),
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     }

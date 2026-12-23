@@ -9,8 +9,12 @@ interface GateWaiter {
 export interface GateRegistry {
   /** Hold until the named group has completed enough requests. */
   waitFor: (gate: StartAfter) => Promise<void>;
-  /** One of `group`'s requests finished, whatever its verdict. */
-  recordCompletion: (group: ResolvedGroup) => void;
+  /**
+   * One of `group`'s requests finished, whatever its verdict. `position` is its place
+   * in a group that runs in order, from 1: a script can repeat a request or jump over
+   * some, and how far the group has got is then not how many have run.
+   */
+  recordCompletion: (group: ResolvedGroup, position?: number) => void;
   /** `group` will complete no more requests, for any reason. */
   recordGroupEnd: (group: ResolvedGroup) => void;
 }
@@ -25,7 +29,7 @@ export interface GateRegistry {
  * latency is not a barrier.
  *
  * A gate that can never open is refused while the plan is built, so the only
- * failure left here is a group that ends early — a crash, or a bail — and a
+ * failure left here is a group that ends early (a crash, a bail or a script) and a
  * waiter then fails with what it was still waiting for rather than hanging.
  */
 export function createGateRegistry(groups: ResolvedGroup[]): GateRegistry {
@@ -61,14 +65,14 @@ export function createGateRegistry(groups: ResolvedGroup[]): GateRegistry {
       });
     },
 
-    recordCompletion(group: ResolvedGroup): void {
+    recordCompletion(group: ResolvedGroup, position?: number): void {
       // Groups without a name cannot be waited on, and a run with no gates at
       // all should not pay for bookkeeping nobody reads.
       if (!anyGates || group.name === undefined) {
         return;
       }
       const entry = of(group.name);
-      entry.completed += 1;
+      entry.completed = position === undefined ? entry.completed + 1 : Math.max(entry.completed, position);
       const ready = entry.waiters.filter((waiter) => waiter.needed <= entry.completed);
       entry.waiters = entry.waiters.filter((waiter) => waiter.needed > entry.completed);
       for (const waiter of ready) {

@@ -11,8 +11,8 @@ import { validateUrl, ssrfRemediation } from './url-validator.js';
 import { VariableStore } from './variable-store.js';
 import { runHttpPreRequest, describeHttpRequest } from './http-pre-request.js';
 import { resolveMaxRedirects, resolveTimeout } from './request-limits.js';
-import { scriptOptions, type ScriptSurroundings } from './script-scope.js';
-import { prepareVariables } from './variable-preparation.js';
+import { currentVariables, recordScript, scriptOptions, type ScriptSurroundings } from './script-scope.js';
+import { runInSequence, withWarning, type SerialRun } from './serial-group.js';
 import {
   authoredPreRequestVarNames,
   collectCapturedVariables,
@@ -28,7 +28,7 @@ import { createTokenCache, resolveOAuth2, type TokenCache } from './auth-oauth2.
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { describeNetworkError } from './network-error.js';
 import {
-  assertionsInScope, postResponseVarsInScope, scopeVariables,
+  assertionsInScope, postResponseVarsInScope, variableLayers,
 } from './request-vars.js';
 import { bruFileToYamlRequest, bruAuthToYamlAuth } from './bru-to-yaml.js';
 import type { ExecutionOptions } from './execution-options.js';
@@ -67,6 +67,7 @@ export { buildFetchOptions } from './fetch-options.js';
 import type {
   YamlRequest,
   MockRequestData,
+  ScriptFlow,
   CollectionRunResult,
   GroupRunResult,
   BailInfo,
@@ -125,16 +126,14 @@ async function runVerification(params: ScriptSurroundings & {
   request: MockRequestData;
   response: MockResponseData;
 }): Promise<VerificationOutcome> {
-  const { yaml, rootChain, scriptRunner, variableStore, baseVars, request, response } = params;
+  const { yaml, rootChain, scriptRunner, request, response } = params;
 
   const testScript = mergePostResponse(
     rootChain?.scripts ?? [],
     ownPostScripts(yaml),
     rootChain?.scriptFlow ?? 'sandwich',
   );
-  const prepared = variableStore
-    ? variableStore.merge(baseVars)
-    : prepareVariables(baseVars, new Map());
+  const prepared = currentVariables(params);
   const assertions = assertionsInScope(yaml, prepared);
   // Same drop-not-flag treatment for vars:post-response. Unlike pre-request
   // vars these values are JS EXPRESSIONS, evaluated in the sandbox with res
@@ -174,12 +173,8 @@ async function runVerification(params: ScriptSurroundings & {
       + 'they were not evaluated, so this request was not verified'
     : undefined;
 
-  // Feed extracted variables into the store for cross-request propagation
-  if (variableStore) {
-    for (const [k, v] of Object.entries(scriptResult.variables)) {
-      variableStore.set(k, v as string | number | boolean);
-    }
-  }
+  // Kept for the requests after this one.
+  recordScript(params, scriptResult);
 
   return {
     tests: scriptResult.results,
@@ -246,22 +241,29 @@ async function executeSingleRequest(
   rootChain?: RootChain,
   tokenCache: TokenCache = createTokenCache(),
   websocketOptions?: WebsocketRunOptions,
-  group?: Pick<ResolvedGroup, 'row' | 'environment'>,
+  group?: Pick<ResolvedGroup, 'row' | 'environment' | 'iterationIndex' | 'iterationCount'>,
+  flow: ScriptFlow = {},
 ): Promise<RequestExecutionResult> {
   // Every authored layer, below the runtime store: a request var overrides the
   // environment, and anything bru.setVar wrote still overrides the request var.
-  const baseVars = scopeVariables(vars, yaml, rootChain, group?.row);
+  const layers = variableLayers(vars, yaml, rootChain, group?.row);
   const surroundings: ScriptSurroundings = {
-    yaml, rootChain, variableStore, baseVars, envVars: vars, environmentName: group?.environment,
+    yaml,
+    rootChain,
+    variableStore,
+    baseVars: () => layers(variableStore?.written),
+    envVars: vars,
+    environmentName: group?.environment,
+    iteration: {
+      index: group?.iterationIndex ?? 0,
+      total: group?.iterationCount ?? 1,
+      data: group?.row ?? {},
+    },
+    flow,
   };
 
   // Merge env + request vars with runtime vars (runtime takes precedence)
-  // Not baseVars as it stands when there is no store: authored values still have
-  // to be expanded against each other, which is what prepareVariables does with
-  // an empty runtime tier.
-  const effectiveVars = variableStore
-    ? variableStore.merge(baseVars)
-    : prepareVariables(baseVars, new Map());
+  const effectiveVars = currentVariables(surroundings);
 
   // The result for a request whose intended oauth2 credential could not be obtained.
   //
@@ -319,6 +321,20 @@ async function executeSingleRequest(
     ...(warnings.length > 0 ? { warnings } : {}),
   });
 
+  // `bru.runner.skipRequest()` in the pre-request script: nothing is sent, and the
+  // result says so rather than reading as a pass.
+  const skippedByScript = (method: string, url: string, warnings?: string[]): RequestExecutionResult => ({
+    name: yaml.info.name,
+    method,
+    url,
+    status: 0,
+    duration_ms: 0,
+    tests: [],
+    skipped: true,
+    skipReason: 'script',
+    ...(warnings?.length ? { warnings } : {}),
+  });
+
   // A kind with no http block cannot go down this pipeline: every step from the
   // URL onwards is HTTP-shaped. Each such kind either has a transport of its own
   // below, or is refused as a result rather than a throw — so one unsupported
@@ -353,6 +369,7 @@ async function executeSingleRequest(
       if (pre.error) {
         return transportScriptFailed('GRPC', pre.request.url, pre.error, grpcWarnings);
       }
+      if (flow.skip) return skippedByScript('GRPC', redactUrl(pre.request.url), grpcWarnings);
       const outcome = await executeGrpcRequest({
         request: yaml,
         vars: pre.vars,
@@ -392,6 +409,7 @@ async function executeSingleRequest(
       if (pre.error) {
         return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings);
       }
+      if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url), pre.warnings);
       const outcome = await executeWebsocketRequest({
         request: yaml,
         vars: pre.vars,
@@ -481,6 +499,8 @@ async function executeSingleRequest(
       ...(authWarnings?.length ? { warnings: authWarnings } : {}),
     };
   }
+
+  if (flow.skip) return skippedByScript(method, shownUrl, authWarnings);
 
   // SSRF protection: validate URL before making the request
   const urlCheck = await validateUrl(url);
@@ -850,21 +870,15 @@ export class RequestExecutor {
       store: VariableStore,
       jar: ReturnType<typeof createRunCookieJar> | undefined,
       tokenCache: TokenCache,
-      group?: ResolvedGroup,
-    ): Promise<RequestExecutionResult> => {
-      const release = await slots.acquire();
-      try {
-        return applyHeaderCapture(
-          await executeSingleRequest(
-            req.yaml, vars, scriptRunner, store, bodyCapture, collectionPath,
-            jar, await rootLoader.forRequest(req.filePath), tokenCache, options?.websocket, group,
-          ),
-          headerCapture,
-        );
-      } finally {
-        release();
-      }
-    };
+      group: ResolvedGroup,
+      flow: ScriptFlow,
+    ): Promise<RequestExecutionResult> => applyHeaderCapture(
+      await executeSingleRequest(
+        req.yaml, vars, scriptRunner, store, bodyCapture, collectionPath,
+        jar, await rootLoader.forRequest(req.filePath), tokenCache, options?.websocket, group, flow,
+      ),
+      headerCapture,
+    );
 
     const gates = createGateRegistry(plan.groups);
 
@@ -954,7 +968,14 @@ export class RequestExecutor {
       // its shape. That leaves group-level `error` for what it should mean:
       // a failure that precedes every request, like an environment that will
       // not load.
-      const runOneSafely = async (req: ParsedRequest): Promise<RequestExecutionResult> => {
+      // Set by a script in a parallel group, where it can only hold back the
+      // requests that have not started.
+      let stopped = false;
+      const runOneSafely = async (
+        req: ParsedRequest,
+        flow: ScriptFlow,
+        index?: number,
+      ): Promise<RequestExecutionResult> => {
         // Every result a group reports passes through here, the crash path
         // included, so the request file is recorded in one place rather than in
         // each of the three that build a result.
@@ -964,18 +985,21 @@ export class RequestExecutor {
         });
         // Checked here rather than in the serial loop so that it covers a
         // `parallel` group too: those requests are all handed out at once, but a
-        // concurrency cap means the tail of them has not begun, and this is the
-        // point each one passes on its way in.
+        // concurrency cap means the tail of them has not begun. So the slot comes
+        // first, and is held until this request's outcome is recorded: the one
+        // that takes it over then sees whether it should still start.
         //
         // Returning here skips the gate bookkeeping below, so a group waiting on
         // this one is left short. That is what `recordGroupEnd` is for: it fails
         // the waiter with the count it never reached instead of leaving it to
         // hang, and the group ending is exactly what a bail means.
-        if (bail !== undefined) {
-          return located(skippedRequestResult(req));
+        const release = await slots.acquire();
+        if (bail !== undefined || stopped) {
+          release();
+          return located(skippedRequestResult(req, bail === undefined ? 'script' : 'bail'));
         }
         try {
-          const result = located(await runOne(req, vars, store, jar, tokenCache, group));
+          const result = located(await runOne(req, vars, store, jar, tokenCache, group, flow));
           recordBail(result, group.index);
           return result;
         } catch (reason) {
@@ -986,20 +1010,25 @@ export class RequestExecutor {
           // A gate marks a position in a group, so a request that failed still
           // counts as reached: waiting for a verdict instead would hang the run
           // rather than report the failure.
-          gates.recordCompletion(group);
+          gates.recordCompletion(group, index === undefined ? undefined : index + 1);
+          if (flow.stop) stopped = true;
+          release();
         }
       };
 
-      const results: RequestExecutionResult[] = [];
-      if (group.parallel) {
-        results.push(...(await Promise.all(group.requests.map(runOneSafely))));
-      } else {
-        for (const req of group.requests) {
-          results.push(await runOneSafely(req));
-        }
-      }
+      const runUnordered = async (req: ParsedRequest): Promise<RequestExecutionResult> => {
+        const flow: ScriptFlow = {};
+        const result = await runOneSafely(req, flow);
+        return flow.nextRequest === undefined
+          ? result
+          : withWarning(result, 'bru.setNextRequest has no effect in a parallel group, whose requests have no '
+            + 'order: run the group serially, or call bru.runner.stopExecution() to hold back what has not started');
+      };
+      const { results, error }: SerialRun = group.parallel
+        ? { results: await Promise.all(group.requests.map(runUnordered)) }
+        : await runInSequence(group.requests, runOneSafely, () => bail !== undefined);
 
-      const captured = collectCapturedVariables(store.getAll(), options?.captureVariables);
+      const captured = collectCapturedVariables(store.allWritten(), options?.captureVariables);
       // Kept for the run to reconcile rather than warned about here: a group is
       // isolated by design, so what one group's store lacks is only a finding once
       // every other group has been asked the same question.
@@ -1013,6 +1042,7 @@ export class RequestExecutor {
         ...(group.missingRequests.length > 0 ? { missingRequests: group.missingRequests } : {}),
         ...(captured.names.length > 0 ? { capturedVariableNames: captured.names } : {}),
         ...(Object.keys(captured.values).length > 0 ? { capturedVariables: captured.values } : {}),
+        ...(error === undefined ? {} : { error }),
       };
     };
 
@@ -1058,8 +1088,8 @@ export class RequestExecutor {
     );
 
     const summary = summarise(groups.flatMap((g) => g.results), Date.now() - startTime);
-    // A group that crashed ran no requests, so it contributes nothing to the
-    // per-request tally and would leave a run with a dead group reading as
+    // A group that crashed ran no requests, and one stopped for jumping too long
+    // may have no failed one, so either would leave a run with a dead group reading as
     // fully green. Counting it as one failure is what the old rethrowing
     // parallel path was for; the error itself is on the group.
     const crashed = groups.filter((g) => g.error !== undefined).length;
@@ -1070,7 +1100,7 @@ export class RequestExecutor {
     // fan-out, how much a bail actually skipped depends on what had already
     // started, and only the results know that.
     const skippedByBail = groups.reduce(
-      (count, g) => count + g.results.filter((r) => r.skipped === true).length,
+      (count, g) => count + g.results.filter((r) => r.skipReason === 'bail').length,
       0,
     );
     const fanOut = options?.parallel === true || plan.groups.some((g) => g.parallel);

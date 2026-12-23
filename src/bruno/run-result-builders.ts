@@ -42,7 +42,8 @@ export function crashedRequestResult(req: ParsedRequest, reason: unknown): Reque
 }
 
 /**
- * A request `bail` stopped the run before reaching.
+ * A request the run never reached: `bail` stopped it first, or a script sent the
+ * run elsewhere.
  *
  * Reported rather than omitted. A truncated run that simply returned fewer
  * results would be indistinguishable from a run over fewer requests, and the
@@ -52,7 +53,10 @@ export function crashedRequestResult(req: ParsedRequest, reason: unknown): Reque
  *
  * No `error`, and no test results, because neither happened.
  */
-export function skippedRequestResult(req: ParsedRequest): RequestExecutionResult {
+export function skippedRequestResult(
+  req: ParsedRequest,
+  skipReason: RequestExecutionResult['skipReason'],
+): RequestExecutionResult {
   return {
     name: req.yaml.info.name,
     method: req.yaml.http?.method ?? (req.yaml.info.type ?? 'unknown').toUpperCase(),
@@ -61,7 +65,8 @@ export function skippedRequestResult(req: ParsedRequest): RequestExecutionResult
     duration_ms: 0,
     tests: [],
     skipped: true,
-    skipReason: 'bail',
+    skipReason,
+    path: req.filePath,
   };
 }
 
@@ -74,7 +79,7 @@ export function skippedRequestResult(req: ParsedRequest): RequestExecutionResult
  * thing this says.
  */
 export function skippedGroupResult(group: ResolvedGroup): GroupRunResult {
-  const results = group.requests.map(skippedRequestResult);
+  const results = group.requests.map((request) => skippedRequestResult(request, 'bail'));
   return {
     ...(group.name === undefined ? {} : { name: group.name }),
     index: group.index,

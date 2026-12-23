@@ -69,7 +69,8 @@ The files are Bruno's, and what this server implements is meant to behave as it 
 ### Deliberate differences
 
 - `bru.setVar` wins over a data row. In Bruno the row wins.
-- A value captured from a response is inserted as text and never expanded again.
+- A value captured from a response is inserted as text and never expanded again. The same goes for everything a script writes.
+- `bru.setEnvVar` and `bru.setCollectionVar` last for the run and never change a file. In a group of its own, a script's writes stay in that group.
 - A generator such as `{{$guid}}` inside a list of a JSON data row is run. Bruno sends the literal text.
 
 ## The contract
@@ -556,7 +557,7 @@ Scripts run in a V8 context inside a forked process (see [Security](#security)).
 | API | Notes |
 |---|---|
 | `test(name, fn)` | Wraps assertions. **Required for one to be reported** |
-| `expect(v)` | Chai-style: `.to.equal`, `.include`/`.contain`, `.match`, `.have.property`/`.lengthOf`/`.keys`, `.be.above`/`.below`/`.least`/`.most`/`.oneOf`, `.throw`, and `.to.not.*` for any of them |
+| `expect(v)` | Chai-style: `.to.equal`, `.to.deep.equal`/`.eql`, `.include`/`.contain`, `.deep.include`, `.match`, `.have.property`/`.lengthOf`/`.keys`, `.be.above`/`.below`/`.least`/`.most`/`.oneOf`, `.throw`, and `.to.not.*` for any of them |
 | `res.getStatus()` `res.getStatusText()` | |
 | `res.getHeader(name)` `res.getHeaders()` | Header lookup is case-insensitive |
 | `res.getSetCookies()` | Cookies the response set |
@@ -574,15 +575,22 @@ Scripts run in a V8 context inside a forked process (see [Security](#security)).
 | `bru.setVar(name, v)` `bru.getVar(name)` | Pass values to later requests as `{{name}}`. `getVar` reads every layer, the strongest first |
 | `bru.hasVar(name)` `bru.getAllVars()` | What scripts have set so far in the group, not what files declare |
 | `bru.deleteVar(name)` `bru.deleteAllVars()` | Drop what scripts have set. An authored variable of the same name is visible again |
-| `bru.getEnvVar(name)` `bru.hasEnvVar(name)` `bru.getAllEnvVars()` | The environment alone, whatever a script has set |
+| `bru.getEnvVar(name)` `bru.hasEnvVar(name)` `bru.getAllEnvVars()` | The environment alone, whatever `bru.setVar` has set |
+| `bru.setEnvVar(name, v)` `bru.deleteEnvVar(name)` `bru.deleteAllEnvVars()` | Change the environment for the rest of the group. The file stays as it is |
 | `bru.getCollectionVar(name)` `bru.hasCollectionVar(name)` `bru.getAllCollectionVars()` | The collection's own variables alone |
+| `bru.setCollectionVar(name, v)` `bru.deleteCollectionVar(name)` `bru.deleteAllCollectionVars()` | The same for the collection's variables |
 | `bru.getFolderVar(name)` `bru.getRequestVar(name)` | The folder's, or the request's, alone |
 | `bru.getProcessEnv(name)` | The collection's `.env` file. The environment of the server process is not readable |
 | `bru.getEnvName()` `bru.getCollectionName()` `bru.cwd()` | Where the script runs. `cwd` is the collection's folder |
+| `bru.interpolate(v)` | Fills the `{{placeholders}}` in a string or an object, generators such as `{{$guid}}` and paths such as `{{user.tags[0]}}` included |
+| `bru.setNextRequest(name)` | Where the group goes after this request. See [Steering the run](#steering-the-run) |
+| `bru.runner.skipRequest()` `bru.runner.stopExecution()` | Do not send this request, or end the group after it |
+| `bru.runner.iterationIndex` `bru.runner.totalIterations` `bru.runner.iterationData` | The place among the `data` rows, from 0, and the row itself: `.get(name)`, `.get()`, `.has(name)`, `.stringify()` |
+| `bru.getTestResults()` | After the response: `{ summary, results }` of the `test()` calls so far |
 | `bru.sleep(ms)` | Also `setTimeout`/`setInterval` and their `clear*` |
 | `atob(s)` `btoa(s)` | base64. Enough to read a JWT payload without a second request |
 
-Environment, collection, folder and request variables are read-only: a script changes run-time variables, never a file. A value built from another, such as `https://{{host}}`, is worked out before the script starts: after `bru.setVar("host", …)` the request gets the new value, while `bru.getVar` in the same script still returns the old one.
+No script changes a file. Variables written by `setEnvVar` and `setCollectionVar` keep their layer, so a folder, request or data row variable of the same name still wins over them, and `bru.setVar` wins over all. Folder and request variables are read-only. A value built from another, such as `https://{{host}}`, is worked out before the script starts: after `bru.setVar("host", …)` the request gets the new value, while `bru.getVar` in the same script still returns the old one.
 
 **Every script** also reads the request through `req`. In a pre-request script the setters change what is sent; after the response `req` is the request that went out, and a setter changes only what that script sees.
 
@@ -598,6 +606,26 @@ Environment, collection, folder and request variables are read-only: a script ch
 | `req.setTimeout(ms)` `req.setMaxRedirects(n)` | A `timeout` or `maxRedirects` in the request's settings wins, with a warning. `timeout: 0` does not count |
 
 On a gRPC request `req.setTimeout` is the call's deadline. `setMethod`, `setMaxRedirects` and, on a WebSocket request, `setTimeout` have nothing to act on there, and the result's `warnings` say so. On both, a generator such as `{{$guid}}` written in the URL or in a header runs again for `req`, so it does not show the value that was sent; set it with `bru.setVar` first if a test needs it.
+
+### Steering the run
+
+`bru.setNextRequest("Name")` sends the group to the request with that name once this one is finished, forwards or backwards. The last script to call it decides, and `null` ends the group. Polling is the usual reason:
+
+```js
+// after-response
+if (res.getBody().state !== "ready") {
+  await bru.sleep(500);
+  bru.setNextRequest("Check job");
+}
+```
+
+- A name the group does not have gives a warning on that result, and the run goes on with the next request.
+- More than 10,000 jumps count as an endless loop. The group stops with an `error`, which counts as one failure.
+- A request the run never reached is listed after the others with `skipped: true` and `skipReason: "script"`. It counts in `summary.skipped`, neither as passed nor as failed.
+- `bru.runner.skipRequest()` works in a pre-request script only. An OAuth2 token is fetched before that script runs, so its provider is still called.
+- `bru.runner.stopExecution()` ends its own group, or its own `data` row; the others run.
+- With `bail`, a failure stops the run whatever the scripts asked.
+- The requests of a `parallel` group have no order, so there `setNextRequest` only gives a warning, and `stopExecution` holds back the requests that have not started.
 
 ### Two things that catch people out
 

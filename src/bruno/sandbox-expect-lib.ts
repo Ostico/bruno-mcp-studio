@@ -65,6 +65,91 @@ var expect = (function() {
     }
   };
 
+  // --- .deep.equal(expected) / .eql(expected) ---
+  // As chai compares: same type, same own and inherited enumerable keys, no
+  // coercion, NaN equal to itself and 0 different from -0. The two values can be
+  // cyclic, so a pair already being compared counts as equal.
+  function deepEqual(a, b, seen) {
+    if (a === b) return a !== 0 || 1 / a === 1 / b;
+    if (a !== a && b !== b) return true;
+    if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+    var tag = Object.prototype.toString.call(a);
+    if (tag !== Object.prototype.toString.call(b)) return false;
+    for (var s = 0; s < seen.length; s++) {
+      if (seen[s][0] === a && seen[s][1] === b) return true;
+    }
+    seen = seen.concat([[a, b]]);
+    if (tag === '[object Date]' || tag === '[object Number]' || tag === '[object String]' || tag === '[object Boolean]') {
+      return deepEqual(a.valueOf(), b.valueOf(), seen);
+    }
+    if (tag === '[object RegExp]') return String(a) === String(b);
+    if (tag === '[object Error]') return a.name === b.name && a.message === b.message;
+    if (tag === '[object Promise]' || tag === '[object WeakMap]' || tag === '[object WeakSet]') return false;
+    if (tag === '[object Map]' || tag === '[object Set]') {
+      return a.size === b.size && deepEqual(sortedEntries(a), sortedEntries(b), seen);
+    }
+    if (Array.isArray(a)) {
+      // By position, so a hole equals undefined.
+      return a.length === b.length && Array.from(a).every(function(item, i) { return deepEqual(item, b[i], seen); });
+    }
+    var keys = enumerableKeys(a);
+    if (keys.length !== enumerableKeys(b).length) return false;
+    return keys.every(function(key) { return key in b && deepEqual(a[key], b[key], seen); });
+  }
+  function enumerableKeys(object) {
+    var keys = [];
+    for (var key in object) { keys.push(key); }
+    return keys;
+  }
+  function sortedEntries(collection) {
+    var entries = [];
+    collection.forEach(function(value, key) { entries.push([key, value]); });
+    return entries.sort(function(x, y) { return String(x[0]) < String(y[0]) ? -1 : 1; });
+  }
+  // The values themselves, since "Array(2) to deeply equal Array(2)" helps nobody.
+  function describeDeep(val) {
+    var text;
+    try { text = JSON.stringify(val); } catch (e) { text = undefined; }
+    if (text === undefined || typeof val === 'number') { text = String(val); }
+    return text.length > 300 ? text.slice(0, 300) + '...' : text;
+  }
+  function deepEqualAssert(val, expected, negated) {
+    if (deepEqual(val, expected, []) === negated) {
+      throw new AssertionError('expected ' + describeDeep(val) +
+        (negated ? ' to not deeply equal ' : ' to deeply equal ') + describeDeep(expected));
+    }
+  }
+  // A list holds an equal item, or an object has every given key with an equal value.
+  function deepIncludeAssert(val, item, negated) {
+    var holds;
+    if (Array.isArray(val)) {
+      holds = val.some(function(entry) { return deepEqual(entry, item, []); });
+    } else if (isSubsetTarget(val)) {
+      requireSubsetArgument(val, item);
+      holds = Object.keys(item).every(function(key) { return key in val && deepEqual(val[key], item[key], []); });
+    } else {
+      throw new AssertionError('expected ' + stringify(val) + ' to be an array or an object for deep.include');
+    }
+    if (holds === negated) {
+      throw new AssertionError('expected ' + describeDeep(val) +
+        (negated ? ' to not deeply include ' : ' to deeply include ') + describeDeep(item));
+    }
+  }
+  function defineDeepMatchers(target, getVal, negated) {
+    target.eql = function(expected) { deepEqualAssert(getVal(), expected, negated); };
+    target.eqls = target.eql;
+    Object.defineProperty(target, 'deep', {
+      enumerable: true,
+      get: function() {
+        var deep = Object.create(null);
+        deep.equal = target.eql;
+        deep.include = function(item) { deepIncludeAssert(getVal(), item, negated); };
+        deep.contain = deep.include;
+        return guardChain(deep, negated ? 'to.not.deep' : 'to.deep');
+      }
+    });
+  }
+
   // An object target means chai's subset form. Arrays and strings are handled by
   // their own branches first, so this is "a plain object or any other object".
   function isSubsetTarget(v) {
@@ -375,6 +460,7 @@ var expect = (function() {
       chain.contain = function(i) { toProto.contain.call(self, i); };
       chain.include = function(i) { toProto.include.call(self, i); };
       defineStringMatchers(chain, function() { return self._val; }, false);
+      defineDeepMatchers(chain, function() { return self._val; }, false);
       // .to.be
       Object.defineProperty(chain, 'be', {
         get: function() {
@@ -453,6 +539,7 @@ var expect = (function() {
           not.include = function(item) { notContainCheck(self._val, item); };
           not.contain = function(item) { notContainCheck(self._val, item); };
           defineStringMatchers(not, function() { return self._val; }, true);
+          defineDeepMatchers(not, function() { return self._val; }, true);
           // .to.not.have
           Object.defineProperty(not, 'have', {
             get: function() {

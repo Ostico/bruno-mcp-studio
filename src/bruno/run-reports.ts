@@ -321,6 +321,12 @@ function groupSuites(group: GroupRunResult, collectionPath: string): JUnitSuite[
   return suites;
 }
 
+function skipMessage({ skipReason }: RequestExecutionResult): string {
+  return skipReason === 'script'
+    ? 'A script skipped this request or sent the run past it'
+    : 'The run stopped at an earlier failure, so this request never ran';
+}
+
 /** One request's testcases: its checks, or a skip standing in for having none. */
 function requestCases(
   request: RequestExecutionResult,
@@ -338,7 +344,7 @@ function requestCases(
       seconds: 0,
       outcome: {
         element: 'skipped',
-        message: 'The run stopped at an earlier failure, so this request never ran',
+        message: skipMessage(request),
       },
     }];
   }
@@ -518,7 +524,7 @@ function upstreamResult(
     ...(request.skipped === true
       ? {
         skipped: true,
-        skipReason: 'The run stopped at an earlier failure, so this request never ran',
+        skipReason: skipMessage(request),
       }
       : {}),
     error: request.error ?? null,
