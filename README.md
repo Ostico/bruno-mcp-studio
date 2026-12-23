@@ -61,7 +61,7 @@ The files are Bruno's, and what this server implements is meant to behave as it 
 
 ### Known limits
 
-- **Auth:** AWS Signature v4, NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused.
+- **Auth:** NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused. AWS Signature v4 is for HTTP requests, and takes its keys from the file or from variables: `profileName` is not read, because it would use the AWS keys of the machine that runs the collection.
 - **Script API:** the calls listed under [Scripts](#scripts) are the ones available. Others, such as `bru.sendRequest`, are not, and `require()` offers `crypto-js` and `tv4` only.
 - **Workspace global environments** are not read.
 - **The shell's environment** is not exposed as `{{process.env.NAME}}`. Only the collection's `.env` file is.
@@ -126,7 +126,7 @@ On the fork parent specifically, since this project owes it its existence: [maca
 - **Variable chaining** — `bru.setVar()`/`bru.getVar()` across requests, and `captureVariables` to read the values back out
 - **Async scripts** — top-level `await`, `bru.sleep(ms)`, `setTimeout`/`setInterval` inside the sandbox
 - **Inline scripts** — attach pre-request, post-response and test scripts directly when creating or modifying a request
-- **Auth applied for you** — bearer, basic, api-key, digest, OAuth 2.0 (client credentials and password grants), or `inherit` from the collection or folder
+- **Auth applied for you** — bearer, basic, api-key, digest, AWS Signature v4, OAuth 2.0 (client credentials and password grants), or `inherit` from the collection or folder
 - **Honest results** — per-group summaries, captured response bodies, per-request warnings, parse failures and missing requests all reported; a crashed group cannot make a run read green
 
 **Safety**
@@ -374,7 +374,7 @@ Notable options:
 
 - `body.type` — `json`, `text`, `xml`, `sparql`, `graphql`, `form-urlencoded`, `form-data`, `file`, `binary`, `none`
 - `body.type: "form-data"` — multipart uploads, per-part `contentType`, multi-file fields
-- `auth.type` — `bearer`, `basic`, `api-key`, `digest`, `oauth2`, `inherit`, `none`
+- `auth.type` — `bearer`, `basic`, `api-key`, `digest`, `oauth2`, `awsv4`, `inherit`, `none`
 - `scripts` — inline `pre-request`, `post-response`, `tests` (no separate `add_test_script` call needed)
 - `settings.timeout` — script and request timeout in ms
 

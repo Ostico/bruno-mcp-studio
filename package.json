@@ -70,6 +70,7 @@
     "@usebruno/common": "^0.24.0",
     "@usebruno/lang": "^0.38.0",
     "@usebruno/query": "^0.2.2",
+    "aws4": "^1.13.2",
     "crypto-js": "^4.2.0",
     "jsonc-parser": "^3.3.1",
     "tough-cookie": "^6.0.2",
@@ -82,6 +83,7 @@
   "devDependencies": {
     "@stryker-mutator/core": "^10.2.0",
     "@stryker-mutator/jest-runner": "^10.2.0",
+    "@types/aws4": "^1.11.6",
     "@types/jest": "^29.0.0",
     "@types/node": "^22.0.0",
     "@types/ws": "^8.18.1",

@@ -9,6 +9,7 @@
  */
 
 import { applyAuth } from './auth-apply.js';
+import type { AwsCredentials } from './auth-aws4.js';
 import { confineUploadPath } from './upload-path.js';
 import { appendQueryCredential } from './request-redaction.js';
 import {
@@ -70,6 +71,8 @@ export async function buildFetchOptions(
    * built-in list cannot know a collection-chosen parameter name.
    */
   authQueryNames?: string[];
+  /** Set when the request has to be signed as it is sent. */
+  aws?: AwsCredentials;
 }> {
   // Surface any {{var}} that substitution could not resolve so an
   // unsubstituted placeholder can no longer reach the wire silently. The
@@ -376,5 +379,6 @@ export async function buildFetchOptions(
     ...(warnings.length > 0 ? { warnings } : {}),
     ...(authHeaderNames.length > 0 ? { authHeaderNames } : {}),
     ...(authQueryNames.length > 0 ? { authQueryNames } : {}),
+    ...(queryAuth.outcome === 'sign' ? { aws: queryAuth.credentials } : {}),
   };
 }

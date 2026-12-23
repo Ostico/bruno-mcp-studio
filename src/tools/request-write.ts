@@ -208,8 +208,8 @@ const urlField = z.string().min(1, 'URL is required')
 const headersField = z.record(z.string());
 
 const authField = z.object({
-  type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'inherit'])
-    .describe('Auth mode. "inherit" defers to the folder or collection auth block and takes no config; pass {} for it.'),
+  type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'])
+    .describe('inherit: folder or collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region.'),
   config: z.record(z.string())
 });
 

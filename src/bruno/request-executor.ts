@@ -23,6 +23,7 @@ import {
   mergePostResponse,
   ownPostScripts,
 } from './script-merge.js';
+import { awsScopeWarnings, signAwsRequest } from './auth-aws4.js';
 import { digestRetryHeader } from './auth-digest.js';
 import { createTokenCache, resolveOAuth2, type TokenCache } from './auth-oauth2.js';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
@@ -456,7 +457,7 @@ async function executeSingleRequest(
     ...surroundings, scriptRunner, built, prepared: effectiveVars, collectionRoot, oauth2Token: oauth.token,
   });
   let { url } = sent;
-  const { options, prepared, warnings: authWarnings, authQueryNames = [] } = sent;
+  const { options, prepared, warnings: authWarnings, authQueryNames = [], aws } = sent;
   // Reassignable: answering a digest challenge adds the name it was sent under.
   let authHeaderNames = sent.authHeaderNames ?? [];
   const name = yaml.info.name;
@@ -526,6 +527,7 @@ async function executeSingleRequest(
   // matters most when the request ran into it.
   const sendWarnings = [
     ...(authWarnings ?? []),
+    ...(aws ? awsScopeWarnings(url, aws) : []),
     ...(timeoutWarning ? [timeoutWarning] : []),
     ...(redirectWarning ? [redirectWarning] : []),
   ];
@@ -604,7 +606,7 @@ async function executeSingleRequest(
         shadowedCookies.add(shadowedName);
       }
     }
-    let response = await fetchFn(url, currentOpts);
+    let response = await fetchFn(...(aws ? await signAwsRequest(url, currentOpts, aws) : [url, currentOpts] as const));
 
     // Digest is the one scheme whose credential cannot be computed until the
     // server refuses once: the 401 carries the nonce it must be hashed against.
@@ -629,6 +631,7 @@ async function executeSingleRequest(
     }
     let currentUrl = url;
     let redirectCount = 0;
+    let signing = true;
 
     while (
       followRedirects &&
@@ -710,7 +713,12 @@ async function executeSingleRequest(
         delete (currentOpts as { dispatcher?: unknown }).dispatcher;
       }
 
-      response = await (hop ? hop.fetch : fetch)(redirectUrl, currentOpts);
+      // Signed again for the same origin only, and by where the chain began: a
+      // host it left and came back through chose this address.
+      signing = signing && new URL(redirectUrl).origin === new URL(url).origin;
+      response = await (hop ? hop.fetch : fetch)(
+        ...(aws && signing ? await signAwsRequest(redirectUrl, currentOpts, aws) : [redirectUrl, currentOpts] as const),
+      );
       if (cookieJar) {
         storeResponseCookies(cookieJar, redirectUrl, response);
       }

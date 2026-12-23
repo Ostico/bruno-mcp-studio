@@ -154,6 +154,17 @@ describe('what is refused for the new transports, and why', () => {
     expect(warnings).toEqual([]);
   });
 
+  it.each([['grpc'], ['ws']] as const)('says why awsv4 is refused for %s, even inherited', (transport) => {
+    const auth = { type: 'awsv4', accessKeyId: 'a', secretAccessKey: 'b' } as YamlAuth;
+    const { disposition, headers } = apply('inherit' as YamlAuth, transport, { inherited: auth });
+    expect(disposition).toEqual({
+      outcome: 'refused',
+      reason: `auth mode "awsv4" is not applied to a ${transport} request: the signature covers an `
+        + 'HTTP method, path and body. Build the signed URL or header in a pre-request script.',
+    });
+    expect(headers).toEqual({});
+  });
+
   it('refuses a non-automatable oauth2 grant for grpc', () => {
     const { disposition } = apply(
       { type: 'oauth2', grantType: 'authorization_code' },

@@ -277,7 +277,7 @@ body:graphql:vars {
     expect(view.body?.graphql?.variables).toContain('"a"');
   });
 
-  it('warns that an oauth2 block is stored but never sent', () => {
+  it('says nothing about an oauth2 block, which a run applies', () => {
     const view = viewBru(`meta {
   name: OAuth
   type: http
@@ -295,11 +295,10 @@ auth:oauth2 {
 }
 `);
     expect(view.auth?.mode).toBe('oauth2');
-    expect(view.notes).toHaveLength(1);
-    expect(view.notes[0]).toContain('not applied at run time');
+    expect(view.notes).toEqual([]);
   });
 
-  it('warns that inherited auth is not resolved', () => {
+  it('says nothing about inherited auth, which a run resolves', () => {
     const view = viewBru(`meta {
   name: Inherited
   type: http
@@ -312,7 +311,7 @@ get {
 }
 `);
     expect(view.auth).toEqual({ mode: 'inherit', config: undefined });
-    expect(view.notes[0]).toContain('not resolved at run time');
+    expect(view.notes).toEqual([]);
   });
 });
 
@@ -565,10 +564,10 @@ http:
   auth: inherit
 `);
     expect(view.auth).toEqual({ mode: 'inherit', config: undefined });
-    expect(view.notes[0]).toContain('not resolved at run time');
+    expect(view.notes).toEqual([]);
   });
 
-  it('warns that a digest block is stored but never sent', () => {
+  it('says nothing about a digest block, which a run applies', () => {
     const view = viewYaml(`info:
   name: Digest
   type: http
@@ -581,7 +580,59 @@ http:
     password: p
 `);
     expect(view.auth).toEqual({ mode: 'digest', config: { username: 'u', password: 'p' } });
-    expect(view.notes[0]).toContain('not applied at run time');
+    expect(view.notes).toEqual([]);
+  });
+
+  it.each(['none', 'inherit', 'bearer', 'basic', 'api-key', 'apikey', 'digest', 'awsv4'])(
+    'has no note for %s auth',
+    (mode) => {
+      expect(viewYaml(`info:
+  name: A
+  type: http
+http:
+  method: GET
+  url: https://api.example.com/d
+  auth:
+    type: ${mode}
+`).notes).toEqual([]);
+    },
+  );
+
+  it.each([
+    ['    grantType: client_credentials', undefined],
+    ['    grantType: password', undefined],
+    ['    grantType: implicit', 'implicit'],
+    ['    flow: client_credentials', 'unset'],
+    ['', 'unset'],
+  ])('says whether a run applies an oauth2 block: %s', (line, grant) => {
+    expect(viewYaml(`info:
+  name: A
+  type: http
+http:
+  method: GET
+  url: https://api.example.com/d
+  auth:
+    type: oauth2
+${line}
+`).notes).toEqual(grant === undefined ? [] : [
+      `oauth2 grant "${grant}" is stored in the file but not applied at run time; only client_credentials and password are`,
+    ]);
+  });
+
+  it.each(['ntlm', 'wsse'])('warns that %s auth is stored but never sent', (mode) => {
+    const view = viewYaml(`info:
+  name: A
+  type: http
+http:
+  method: GET
+  url: https://api.example.com/d
+  auth:
+    type: ${mode}
+    username: u
+`);
+    expect(view.notes).toEqual([
+      `auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`,
+    ]);
   });
 
   it('reports no config for an auth block that carries only its type', () => {
