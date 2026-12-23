@@ -21,14 +21,14 @@ export const inlineScriptsSchema = z.object({
     'the result (null or false on HTTP), bru.setVar(name, ' +
     'value)/hasEnvVar(name), and expect(actual) with ' +
     '.to.equal/.deep.equal/.contain/.include, .to.have.property/.lengthOf, .to.be.a/.an, ' +
-    '.to.be.above/.below/.at.least/.at.most (aliases .gt/.lt/.gte/.lte/.greaterThan/.lessThan), ' +
+    '.to.be.above/.below/.at.least/.at.most (aliases .gt/.lt/.gte/.lte), ' +
     '.to.be.within(min, max), .to.be.oneOf([...]), .to.match(/re/), .to.startWith/.endWith, ' +
     '.to.be.true/.false/.null/.undefined/.empty/.json, and .to.not.* negations. VARIABLES: ' +
     'bru.getVar(name) reads every layer; bru.getEnvVar/getCollectionVar/getFolderVar/getRequestVar(name) ' +
-    'read one each. bru.deleteVar(name) drops what a script set. setEnvVar/setCollectionVar(name, ' +
+    'read one each. bru.deleteVar(name) undoes setVar. setEnvVar/setCollectionVar(name, ' +
     'value) last for the run, not in files. FLOW: bru.setNextRequest(name) jumps within the ' +
     'group, null ends it. REQUEST: req has ' +
-    'Bruno\'s getters in every script, and setters like setMethod/deleteHeader. RETURN TYPE: ' +
+    'Bruno\'s getters in every script, and setters like setMethod/deleteHeader. require() has crypto-js and tv4. RETURN TYPE: ' +
     'res.getBody() returns the response already parsed when the Content-Type is application/json or a ' +
     '+json type (raw text otherwise). Read res.getBody().field directly; JSON.parse() on ' +
     'it throws.',

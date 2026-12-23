@@ -468,15 +468,16 @@ describe('TestRunner', () => {
       }
     });
 
-    it('should not leak process, require, or global Node.js objects', async () => {
+    it('should not leak process, the require of Node, or global Node.js objects', async () => {
       const script = `
         test("no process", function() {
           var hasProcess = typeof process !== 'undefined';
           expect(hasProcess).to.equal(false);
         });
-        test("no require", function() {
-          var hasRequire = typeof require !== 'undefined';
-          expect(hasRequire).to.equal(false);
+        test("no Node module", function() {
+          var message = "";
+          try { require("child_process"); } catch (e) { message = e.message; }
+          expect(message).to.contain("Cannot find module");
         });
         test("no global", function() {
           var hasGlobal = typeof global !== 'undefined';
