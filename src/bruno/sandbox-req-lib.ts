@@ -10,7 +10,7 @@
  * it back as text: see `extractReqMutations`.
  */
 import vm from 'node:vm';
-import { readSandboxJson } from './sandbox-json.js';
+import { readOrReportLost } from './sandbox-json.js';
 import type { MockRequestData, RequestMutations } from './types.js';
 
 /** No backticks below: this is a template literal, and one would end it. */
@@ -24,15 +24,8 @@ var __reqMutations = {};
 // returned, where the V8 interrupt implementing the timeout is no longer armed,
 // and a spinning getter hangs the process with no timeout able to stop it.
 // Stringifying here runs them under the timeout instead, and the host receives
-// only inert JSON. An unserialisable tracker degrades to no mutations rather
-// than taking the run down.
-function __reqMutationsJson() {
-  try {
-    return JSON.stringify(__reqMutations);
-  } catch (e) {
-    return '{}';
-  }
-}
+// only inert JSON.
+function __reqMutationsJson() { return JSON.stringify(__reqMutations); }
 
 var req = Object.create(null);
 (function() {
@@ -228,7 +221,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Best-effort read of the request mutations a pre-request script recorded.
+ * Read the request mutations a pre-request script recorded.
  *
  * The sibling of extractBruVars, and security-critical for the same reason:
  * __reqMutations is an ordinary sandbox global, so a script can replace it with
@@ -241,17 +234,17 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  *
  * Only the fields the caller acts on are copied across, each in the type it is
  * used as. A script that hands back a hostile shape loses those mutations rather
- * than passing something unexpected to the request builder. Same on every
- * failure path: no tracker, an unserialisable tracker, or a throw all yield no
- * mutations.
+ * than passing something unexpected to the request builder. A tracker that cannot
+ * be read at all yields no mutations and an entry in `lost`.
  */
-export function extractReqMutations(context: vm.Context, timeout: number): RequestMutations {
-  let raw: unknown;
-  try {
-    raw = readSandboxJson(context, '__reqMutationsJson()', timeout);
-  } catch {
-    return {};
-  }
+export function extractReqMutations(
+  context: vm.Context,
+  timeout: number,
+  lost: string[],
+): RequestMutations {
+  const raw = readOrReportLost(
+    context, '__reqMutationsJson()', timeout, 'the changes to the request', lost,
+  );
   if (!isRecord(raw)) return {};
 
   const url = asTextValue(raw.url);

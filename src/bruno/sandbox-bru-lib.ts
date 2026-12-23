@@ -6,7 +6,7 @@
  */
 import vm from 'node:vm';
 import type { ScriptEffects, ScriptFlow, ScriptScope } from './types.js';
-import { readSandboxJson } from './sandbox-json.js';
+import { readOrReportLost } from './sandbox-json.js';
 
 /**
  * JS source that defines the `bru` variable store INSIDE the sandbox realm.
@@ -321,7 +321,7 @@ function buildSeedCall(fn: string, variables?: object): string {
 }
 
 /**
- * Best-effort read of the sandbox variable store.
+ * Read the sandbox variable store.
  *
  * Security-critical, and the reason this does not simply read the object out
  * and spread it: any property access the host performs on a script-controlled
@@ -338,18 +338,15 @@ function buildSeedCall(fn: string, variables?: object): string {
  * Safe on every exit path: a syntax error means the prelude never ran (returns
  * {}), while a runtime error or timeout leaves the store populated with
  * whatever was set before the throw, which the "preserve variables set before
- * an error" contract requires. A script that breaks __bruDump only loses its
- * own variables.
+ * an error" contract requires. A script that breaks __bruDump loses its own
+ * variables, and `lost` gets an entry that says so.
  */
 export function extractBruVars(
   context: vm.Context,
   timeout: number,
+  lost: string[],
 ): Record<string, unknown> {
-  try {
-    return plainEntries(readSandboxJson(context, '__bruDump()', timeout));
-  } catch {
-    return {};
-  }
+  return plainEntries(readOrReportLost(context, '__bruDump()', timeout, 'the variables', lost));
 }
 
 /** The entries of an object, skipping `__proto__` so that merging them stays harmless. */
@@ -366,13 +363,14 @@ function plainEntries(value: unknown): Record<string, unknown> {
  * Each part is checked rather than trusted, because a script can replace
  * `__bruEffects`, and a part with nothing in it is left out.
  */
-export function extractBruEffects(context: vm.Context, timeout: number): ScriptEffects {
-  let raw: Record<string, unknown>;
-  try {
-    raw = plainEntries(readSandboxJson(context, '__bruEffects()', timeout));
-  } catch {
-    return {};
-  }
+export function extractBruEffects(
+  context: vm.Context,
+  timeout: number,
+  lost: string[],
+): ScriptEffects {
+  const raw = plainEntries(readOrReportLost(
+    context, '__bruEffects()', timeout, 'the environment and flow changes', lost,
+  ));
   const environment = plainEntries(raw.environment);
   const collection = plainEntries(raw.collection);
   const { nextRequest, stop, skip } = plainEntries(raw.flow);

@@ -122,6 +122,12 @@ describe('what a pre-request script changes on an HTTP request', () => {
     expect(looping.warnings).toEqual([expect.stringContaining('req.setMaxRedirects()')]);
   });
 
+  it('does not send the request when the changes cannot be read back', async () => {
+    const result = await runOne({ before: "const o = {}; o.o = o; req.setHeader('x-sign', '1'); req.setBody(o);" });
+    expect(result.error).toContain('Could not read back what the script did: the changes to the request');
+    expect(mockFetch).not.toHaveBeenCalled();
+  });
+
   it('puts a deadline on the request', async () => {
     neverAnswers();
     const result = await runOne({ before: 'req.setTimeout(20);' });

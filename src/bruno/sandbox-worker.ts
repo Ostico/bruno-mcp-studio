@@ -14,7 +14,7 @@ import {
 } from './sandbox-assert.js';
 import { SANDBOX_BASE64_LIB } from './sandbox-base64.js';
 import { SANDBOX_EXPECT_LIB } from './sandbox-expect-lib.js';
-import { readSandboxJson } from './sandbox-json.js';
+import { describeLost, readSandboxJson } from './sandbox-json.js';
 import {
   SANDBOX_BRU_LIB,
   buildSeedEnvVarsScript,
@@ -397,23 +397,32 @@ export function runPreRequestJob(
         started + timeout,
       );
 
-      return {
-        variables: extractBruVars(context, timeout),
-        ...extractBruEffects(context, timeout),
-        mutations: extractReqMutations(context, Math.max(1, timeout - (Date.now() - started))),
+      // Each read gets the whole budget, not what the script left of it: with
+      // a millisecond to go the changes would be lost. A part that is lost even
+      // so fails the script, because the request would go out without it.
+      const lost: string[] = [];
+      const outcome = {
+        variables: extractBruVars(context, timeout, lost),
+        ...extractBruEffects(context, timeout, lost),
+        mutations: extractReqMutations(context, timeout, lost),
       };
+      return lost.length > 0 ? { ...outcome, error: describeLost(lost) } : outcome;
     } catch (error: unknown) {
       const { label, message } = describeSandboxError(error);
 
-      const isTimeout = isTimeoutMessage(message);
+      const failure = isTimeoutMessage(message)
+        ? `Script execution timed out after ${timeout}ms`
+        : `${label}: ${message}`;
 
+      const lost: string[] = [];
+      const kept = {
+        variables: context ? extractBruVars(context, timeout, lost) : {},
+        ...(context ? extractBruEffects(context, timeout, lost) : {}),
+      };
       return {
-        variables: context ? extractBruVars(context, timeout) : {},
-        ...(context ? extractBruEffects(context, timeout) : {}),
+        ...kept,
         mutations: {},
-        error: isTimeout
-          ? `Script execution timed out after ${timeout}ms`
-          : `${label}: ${message}`,
+        error: lost.length > 0 ? `${failure}. ${describeLost(lost)}` : failure,
       };
     }
   }
@@ -673,10 +682,15 @@ export function runTestJob(
         ...(scriptError ? [] : detectUnreportedAssertions(script, scriptResultCount)),
         ...detectDoubleParse(failureMessages),
       ];
+      const lost: string[] = [];
+      const kept = {
+        variables: extractBruVars(context, timeout, lost),
+        ...extractBruEffects(context, timeout, lost),
+      };
+      if (lost.length > 0) warnings.push(describeLost(lost));
       return {
         results,
-        variables: extractBruVars(context, timeout),
-        ...extractBruEffects(context, timeout),
+        ...kept,
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     } catch (error: unknown) {
@@ -701,6 +715,13 @@ export function runTestJob(
       const recovered =
         context && !isTimeout ? readRecordedResults(context, timeout) : [];
 
+      const lost: string[] = [];
+      const kept = {
+        variables: context ? extractBruVars(context, timeout, lost) : {},
+        ...(context ? extractBruEffects(context, timeout, lost) : {}),
+      };
+      if (lost.length > 0) warnings.push(describeLost(lost));
+
       return {
         results: [
           ...recovered,
@@ -712,8 +733,7 @@ export function runTestJob(
               : `${label}: ${message}`,
           },
         ],
-        variables: context ? extractBruVars(context, timeout) : {},
-        ...(context ? extractBruEffects(context, timeout) : {}),
+        ...kept,
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     }
