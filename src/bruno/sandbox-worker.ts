@@ -472,8 +472,13 @@ function readRecordedResults(context: vm.Context, timeout: number, lost: string[
   );
 }
 
+/**
+ * Only the status is checked, because an entry that is not a failure counts as
+ * passed. A name may be anything: `test(res.status, ...)` is a valid call.
+ */
 function isResultList(raw: unknown): raw is SandboxTestResult[] {
-  return Array.isArray(raw) && raw.every(entry => typeof entry === 'object' && entry !== null);
+  return Array.isArray(raw)
+    && raw.every(entry => ['pass', 'fail', 'pending'].includes((entry as SandboxTestResult | null)?.status ?? ''));
 }
 
 /**

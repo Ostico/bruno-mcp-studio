@@ -36,8 +36,7 @@
  * not wait for.
  */
 import vm from 'node:vm';
-import { describeSandboxError, isTimeoutMessage } from './sandbox-errors.js';
-import { readSandboxJson } from './sandbox-json.js';
+import { isInterrupt, readSandboxJson } from './sandbox-json.js';
 
 /**
  * How many timers one __advanceClock call will fire before handing control back
@@ -269,7 +268,7 @@ function readClockState(context: vm.Context, budget: number): ClockState | undef
     // machine the interrupt can fire here rather than anywhere interesting —
     // and reporting that as "no clock, stop pumping" turns a script that timed
     // out into a script that succeeded. CI found exactly that.
-    if (isTimeoutMessage(describeSandboxError(error).message)) {
+    if (isInterrupt(error)) {
       throw error;
     }
     // __clockStateJson is a plain global, so a script can overwrite it with

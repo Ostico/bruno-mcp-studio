@@ -184,6 +184,20 @@ describe('runInWorker failure and timeout paths', () => {
     }
   });
 
+  // Node turns a longer delay into 1ms, which would kill the child at once.
+  it('does not ask for a longer delay than a timer can hold', async () => {
+    const timer = jest.spyOn(global, 'setTimeout');
+    try {
+      const p = runInWorker({ ...testJob, timeout: 2 ** 29 }, baseOpts());
+      await tick();
+      expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([2 ** 31 - 1]);
+      children[0].emit('message', passReply);
+      await expect(p).resolves.toEqual(passReply);
+    } finally {
+      timer.mockRestore();
+    }
+  });
+
   it('caps captured child output instead of growing without bound', async () => {
     const p = runInWorker(testJob, baseOpts({ maxOutputBytes: 16 }));
     await tick();

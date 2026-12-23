@@ -321,6 +321,22 @@ describe('the clock does not weaken the sandbox', () => {
     expect(Date.now() - started).toBeLessThan(2500);
   });
 
+  it.each([
+    ['an object', '{ get constructor() { spin(); }, toString: spin }'],
+    ['a proxy', 'new Proxy(new Error("x"), { get: spin, getPrototypeOf: spin, getOwnPropertyDescriptor: spin })'],
+  ])('does not run script code on the host when reading the clock throws %s', (_what, thrown) => {
+    const started = Date.now();
+    const result = runPreRequestJob(
+      `function spin() { var e = Date.now() + 3000; while (Date.now() < e) {} return 'x'; }
+       __clockStateJson = function () { throw ${thrown}; };
+       bru.setVar('ran', 'yes');`,
+      request,
+      300,
+    );
+    expect(Date.now() - started).toBeLessThan(2500);
+    expect(result.variables.ran).toBe('yes');
+  });
+
   it('survives a script that overwrites the clock’s own globals', () => {
     // Every name the pump reads is a plain global the script can reassign.
     // Losing the clock has to degrade to "no more waiting", never to a crash

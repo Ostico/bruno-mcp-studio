@@ -52,7 +52,7 @@ export function readOrReportLost(
  * `isNativeError` is false for a proxy, so no trap can run, and a descriptor is
  * read without calling a getter.
  */
-function isInterrupt(error: unknown): boolean {
+export function isInterrupt(error: unknown): boolean {
   return types.isNativeError(error)
     && Object.getOwnPropertyDescriptor(error, 'code')?.value === 'ERR_SCRIPT_EXECUTION_TIMEOUT';
 }
