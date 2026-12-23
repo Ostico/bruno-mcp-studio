@@ -89,6 +89,8 @@ export interface ResolvedGroup {
    * rather than one identity tested twice.
    */
   iterationIndex?: number;
+  /** How many iterations its group was expanded into. */
+  iterationCount?: number;
 
   /**
    * The data row of that iteration, also merged into `variables`. Kept apart
@@ -270,6 +272,7 @@ export async function buildRunPlan(
         variables: { ...resolved.variables, ...rowAsText(row) },
         row,
         iterationIndex,
+        iterationCount: rows.length,
       });
     }
   }

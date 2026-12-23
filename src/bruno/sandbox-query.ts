@@ -59,27 +59,32 @@ function describeThrown(thrown: unknown): string {
 }
 
 /**
- * Read the query implementation's source text, trying each anchor in turn.
+ * Read a package's source text, trying each anchor in turn.
  *
  * Throws when no anchor works, naming the last failure. The caller turns that
  * into a sandbox that reports the loss on use rather than a run that fails
  * before its first request.
  */
-export function readQuerySource(
+export function readPackageSource(
+  packageName: string,
   anchors: readonly string[] = defaultAnchors(),
 ): string {
   let lastFailure: unknown = 'no anchor to resolve from';
   for (const anchor of anchors) {
     try {
-      const resolved = createRequire(anchor).resolve(QUERY_PACKAGE);
+      const resolved = createRequire(anchor).resolve(packageName);
       return readFileSync(resolved, 'utf-8');
     } catch (error) {
       lastFailure = error;
     }
   }
   throw new Error(
-    `could not load ${QUERY_PACKAGE}: ${describeThrown(lastFailure)}`,
+    `could not load ${packageName}: ${describeThrown(lastFailure)}`,
   );
+}
+
+export function readQuerySource(anchors?: readonly string[]): string {
+  return readPackageSource(QUERY_PACKAGE, anchors);
 }
 
 /**

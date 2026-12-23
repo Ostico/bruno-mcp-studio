@@ -53,7 +53,14 @@ export function prepareVariables(
 ): Map<string, string> {
   // A copy: paths are expanded when they are read, which can be after a script
   // has written to the store.
-  const runtime = new Map(store);
+  const runtime = new VariableScope();
+  // What a script wrote into the environment or the collection's variables has a
+  // runtime value's origin, so it is inserted the same way, while its layer still
+  // decides what covers it: only the winning value of each name is here.
+  if (authored instanceof VariableScope) {
+    for (const [name, value] of authored.verbatimValues) runtime.setVerbatim(name, value);
+  }
+  for (const [name, value] of store) runtime.setVerbatim(name, value);
   const authoredValues: Record<string, unknown> = Object.fromEntries(
     Array.from(authored).filter(([name]) => !runtime.has(name)),
   );
@@ -83,8 +90,8 @@ export function prepareVariables(
 
   // After the authored pass, so a name in both tiers resolves to the runtime
   // value, and so that value is never itself expanded.
-  for (const [name, value] of runtime) {
-    prepared.set(name, value);
+  for (const [name, value] of runtime.verbatimValues) {
+    prepared.setVerbatim(name, value);
   }
 
   return prepared;

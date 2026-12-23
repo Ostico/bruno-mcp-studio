@@ -3,6 +3,7 @@
  * Based on the Bru markup language specification
  */
 
+import type { ScriptEffects, ScriptFlow } from './script-effects.js';
 import type { BruGrpc, BruWs, YamlGrpc, YamlWebsocket } from './transport-requests.js';
 import type { SessionOutcome } from './transport-results.js';
 
@@ -1110,7 +1111,7 @@ export interface TestRunnerOptions {
   postResponseVars?: readonly SandboxAssertion[];
 }
 
-export interface ScriptResult {
+export interface ScriptResult extends ScriptEffects {
   results: TestResult[];
   variables: Record<string, unknown>;
   requestMutations?: RequestMutations;
@@ -1161,16 +1162,21 @@ export interface ScriptScope {
   runtime: Record<string, string>;
   /** The authored values those cover, by the same name. */
   hidden: Record<string, string>;
-  collection: Record<string, string>;
+  /** With what scripts wrote, which can be any JSON value. */
+  collection: Record<string, unknown>;
   folder: Record<string, string>;
   request: Record<string, string>;
   processEnv: Record<string, string>;
   environmentName?: string;
   collectionName?: string;
   collectionPath?: string;
+  /** Which run over the data rows this is. Absent on a request run by itself. */
+  iteration?: { index: number; total: number; data: Record<string, unknown> };
 }
 
-export interface PreRequestScriptResult {
+export type { ScriptEffects, ScriptFlow };
+
+export interface PreRequestScriptResult extends ScriptEffects {
   variables: Record<string, unknown>;
   mutations: RequestMutations;
   error?: string;

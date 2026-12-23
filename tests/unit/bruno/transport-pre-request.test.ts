@@ -338,6 +338,37 @@ describe('what a transport request reports and exposes', () => {
   });
 });
 
+describe('what a script asks of the run, on a transport request', () => {
+  it.each([
+    ['WS', wsRequest, mockedWs],
+    ['GRPC', grpcRequest, mockedGrpc],
+  ])('%s: skipRequest dials nothing and the result says so', async (method, author, transport) => {
+    const result = await run(await collection('t.yml', author('bru.runner.skipRequest();')));
+    expect(transport).not.toHaveBeenCalled();
+    expect(result.groups[0].results).toEqual([
+      expect.objectContaining({ method, status: 0, skipped: true, skipReason: 'script', tests: [] }),
+    ]);
+    expect(result.summary.failed).toBe(0);
+  });
+
+  it.each([
+    ['WS', wsRequest, mockedWs],
+    ['GRPC', grpcRequest, mockedGrpc],
+  ])('%s: an environment variable the script writes fills this request', async (_method, author, transport) => {
+    await run(await collection('t.yml', author('bru.setEnvVar("room", "prices");')), { room: 'lobby' });
+    expect(varsOf(transport.mock.calls[0][0]).get('room')).toBe('prices');
+  });
+
+  it('a script after the answer can end the group', async () => {
+    const root = await collection('a.yml', wsRequest('const none = 1;')
+      + '    - type: after-response\n      code: bru.runner.stopExecution();\n');
+    await fs.writeFile(join(root, 'b.yml'), wsRequest('const none = 1;').replace('seq: 1', 'seq: 2'));
+    const result = await run(root);
+    expect(mockedWs).toHaveBeenCalledTimes(1);
+    expect(result.groups[0].results[1]).toMatchObject({ skipped: true, skipReason: 'script' });
+  });
+});
+
 describe('a transport request with no script and no collection or folder root', () => {
   it('keeps its variables, warns about nothing and never starts the script runner', async () => {
     const scriptRunner = { runPreRequestScript: jest.fn() };
@@ -346,7 +377,8 @@ describe('a transport request with no script and no collection or folder root', 
     const outcome = await runTransportPreRequest({
       yaml: { info: { name: 'Socket', type: 'websocket' } },
       scriptRunner,
-      baseVars: vars,
+      baseVars: () => vars,
+      flow: {},
       vars,
       envVars: new Map(),
       label: 'WS',

@@ -149,6 +149,10 @@ What counts, and what does not:
 
 - **A request that failed still counts.** The gate marks a position in the group, not a verdict
   on it. Waiting for a verdict would hang the run instead of reporting the failure.
+- **A script can repeat a request or jump over some.** The gate looks at how far down its list
+  the group has got: a request polled five times is still one position, and reaching the third
+  request passes the second even when it was jumped over. If a script ends the group before the
+  position, the waiting group does not start.
 - **`requestsCompleted` defaults to 1**, the usual meaning of "once it is up".
 - **Chains are allowed.** A waits on B, which waits on C.
 - **Cycles, self-references, unknown names, and gates asking for more requests than the group

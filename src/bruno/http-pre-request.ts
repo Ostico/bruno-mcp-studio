@@ -9,7 +9,13 @@ import { mergePreRequest, ownPreRequestScript } from './script-merge.js';
 import { applyHeaderChanges } from './header-changes.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { resolveTimeout } from './request-limits.js';
-import { describeRequest, scriptOptions, type ScriptSurroundings } from './script-scope.js';
+import {
+  currentVariables,
+  describeRequest,
+  recordScript,
+  scriptOptions,
+  type ScriptSurroundings,
+} from './script-scope.js';
 import type { ScriptRunner } from './sandbox-host.js';
 import type { MockRequestData } from './types.js';
 
@@ -36,7 +42,7 @@ export interface HttpPreRequestResult extends BuiltRequest {
 }
 
 export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<HttpPreRequestResult> {
-  const { yaml, rootChain, scriptRunner, variableStore, baseVars } = input;
+  const { yaml, rootChain, scriptRunner } = input;
   let { built: request, prepared } = input;
   const preScript = mergePreRequest(rootChain?.scripts ?? [], ownPreRequestScript(yaml));
   if (!preScript) return { ...request, prepared };
@@ -47,12 +53,9 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
     scriptOptions(input, prepared),
   );
 
-  if (variableStore && Object.keys(result.variables).length > 0) {
-    // Into the store FIRST, so the values are visible both to later requests and,
-    // via the rebuild below, to THIS request's own {{placeholders}}.
-    for (const [name, value] of Object.entries(result.variables)) {
-      variableStore.set(name, value as string | number | boolean | null);
-    }
+  // Recorded FIRST, so the values are visible both to later requests and, via the
+  // rebuild below, to THIS request's own {{placeholders}}.
+  if (recordScript(input, result)) {
     // The request was built BEFORE this script ran, so a `bru.setVar('x', …)`
     // here could not fill its own `{{x}}`. Building it again from the ORIGINAL
     // templates is still a SINGLE pass over them (never a second expansion over
@@ -64,7 +67,7 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
     // is not part of any template, so a rebuild that omits it rebuilds the
     // request as nobody. That failure is silent, since the request still goes
     // out, and against an endpoint permitting anonymous access it passes.
-    prepared = variableStore.merge(baseVars);
+    prepared = currentVariables(input);
     request = await buildFetchOptions(
       yaml,
       prepared,

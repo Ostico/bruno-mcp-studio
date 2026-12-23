@@ -110,14 +110,16 @@ describe('bru.getEnvVar — pre-request phase', () => {
     expect(outcome.variables.missing_present).toBe(false);
   });
 
-  it('exposes no setEnvVar — nothing here writes an environment file', async () => {
-    const script = 'bru.setVar("writer", typeof bru.setEnvVar);';
+  it('reads back what setEnvVar wrote, and hands the write over apart from the runtime ones', async () => {
+    const script = 'bru.setEnvVar("base_url", "x"); bru.setVar("seen", bru.getEnvVar("base_url"));';
 
     const outcome = await TestRunner.runPreRequestScript(script, request, {
+      variables: { base_url: 'https://from-env.example.com' },
       envVariables: { base_url: 'https://from-env.example.com' },
     });
 
-    expect(outcome.variables.writer).toBe('undefined');
+    expect(outcome.variables).toEqual({ seen: 'x' });
+    expect(outcome.environment).toEqual({ base_url: 'x' });
   });
 });
 

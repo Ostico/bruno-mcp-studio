@@ -34,7 +34,13 @@
 import type { HeaderChanges, MockRequestData } from './types.js';
 import type { ScriptRunner } from './sandbox-host.js';
 import { mergePreRequest, ownPreRequestScript } from './script-merge.js';
-import { describeRequest, scriptOptions, type ScriptSurroundings } from './script-scope.js';
+import {
+  currentVariables,
+  describeRequest,
+  recordScript,
+  scriptOptions,
+  type ScriptSurroundings,
+} from './script-scope.js';
 import { transportHeaders } from './header-changes.js';
 
 /** How the transport is named in results, and what `req.getMethod()` reports. */
@@ -85,7 +91,7 @@ export interface TransportPreRequestResult {
 export async function runTransportPreRequest(
   input: TransportPreRequestInput,
 ): Promise<TransportPreRequestResult> {
-  const { yaml, rootChain, scriptRunner, variableStore, baseVars, vars, label } = input;
+  const { yaml, rootChain, scriptRunner, vars, label } = input;
 
   const describe = (values: Map<string, string>): MockRequestData => ({
     ...describeRequest(yaml, rootChain, values),
@@ -105,26 +111,21 @@ export async function runTransportPreRequest(
   const warnings = [...(rootChain?.unapplied ?? [])];
   if (!preScript) return { vars, warnings, request };
 
-  const { variables, mutations, error } = await scriptRunner.runPreRequestScript(
+  const result = await scriptRunner.runPreRequestScript(
     preScript,
     request,
     scriptOptions(input, vars),
   );
 
-  // Into the store first, so the value is visible both to later requests and,
-  // via the re-derivation below, to this request's own placeholders.
-  if (variableStore) {
-    for (const [name, value] of Object.entries(variables)) {
-      variableStore.set(name, value as string | number | boolean | null);
-    }
-  }
+  const { mutations, error } = result;
 
+  // Recorded first, so a value is visible both to later requests and, via the
+  // re-derivation, to this request's own placeholders.
+  //
   // Substitution happens inside the transport, after this returns, so handing
   // back the merged set is the whole of the re-substitution: there is no built
   // request to rebuild.
-  const executionVars = variableStore && Object.keys(variables).length > 0
-    ? variableStore.merge(baseVars)
-    : vars;
+  const executionVars = recordScript(input, result) ? currentVariables(input) : vars;
 
   // Described again with the values it is sent with, the script's own included.
   const sent = describe(executionVars);
