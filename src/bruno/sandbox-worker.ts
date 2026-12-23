@@ -14,7 +14,7 @@ import {
 } from './sandbox-assert.js';
 import { SANDBOX_BASE64_LIB } from './sandbox-base64.js';
 import { SANDBOX_EXPECT_LIB } from './sandbox-expect-lib.js';
-import { readSandboxJson } from './sandbox-json.js';
+import { describeLost, readOrReportLost } from './sandbox-json.js';
 import {
   SANDBOX_BRU_LIB,
   buildSeedEnvVarsScript,
@@ -35,6 +35,14 @@ export type { TestResult, ScriptResult, PreRequestScriptResult } from './types.j
 export { detectDoubleParse, detectUnreportedAssertions } from './sandbox-diagnostics.js';
 
 export const DEFAULT_TIMEOUT = 5000;
+
+/**
+ * How many reads follow a script, each allowed the script's whole budget again:
+ * the variables, the environment and flow changes, and then the changes to the
+ * request or the test results. The parent waits this long before it kills the
+ * child.
+ */
+export const READS_AFTER_SCRIPT = 3;
 
 /**
  * What the sandbox actually pushes into __results. Identical to TestResult
@@ -102,14 +110,10 @@ var __results = [];
 // stack after runInContext has returned — where the V8 interrupt no longer
 // applies, so a spinning getter hangs the host regardless of the timeout.
 // Stringifying here runs them under the timeout instead, and the host only ever
-// receives inert JSON. An unserialisable accumulator degrades to [] rather than
-// taking the run down.
+// receives inert JSON. A failure to stringify is left to throw: the host then
+// fails the run, where an empty list would hide every failed check.
 function __resultsJson() {
-  try {
-    return JSON.stringify(__results);
-  } catch (e) {
-    return '[]';
-  }
+  return JSON.stringify(__results);
 }
 var __resData = JSON.parse(${JSON.stringify(resJson)});
 
@@ -397,23 +401,32 @@ export function runPreRequestJob(
         started + timeout,
       );
 
-      return {
-        variables: extractBruVars(context, timeout),
-        ...extractBruEffects(context, timeout),
-        mutations: extractReqMutations(context, Math.max(1, timeout - (Date.now() - started))),
+      // Each read gets the whole budget, not what the script left of it: with
+      // a millisecond to go the changes would be lost. A part that is lost even
+      // so fails the script, because the request would go out without it.
+      const lost: string[] = [];
+      const outcome = {
+        variables: extractBruVars(context, timeout, lost),
+        ...extractBruEffects(context, timeout, lost),
+        mutations: extractReqMutations(context, timeout, lost),
       };
+      return lost.length > 0 ? { ...outcome, error: describeLost(lost) } : outcome;
     } catch (error: unknown) {
       const { label, message } = describeSandboxError(error);
 
-      const isTimeout = isTimeoutMessage(message);
+      const failure = isTimeoutMessage(message)
+        ? `Script execution timed out after ${timeout}ms`
+        : `${label}: ${message}`;
 
+      const lost: string[] = [];
+      const kept = {
+        variables: context ? extractBruVars(context, timeout, lost) : {},
+        ...(context ? extractBruEffects(context, timeout, lost) : {}),
+      };
       return {
-        variables: context ? extractBruVars(context, timeout) : {},
-        ...(context ? extractBruEffects(context, timeout) : {}),
+        ...kept,
         mutations: {},
-        error: isTimeout
-          ? `Script execution timed out after ${timeout}ms`
-          : `${label}: ${message}`,
+        error: lost.length > 0 ? `${failure}. ${describeLost(lost)}` : failure,
       };
     }
   }
@@ -432,47 +445,40 @@ const PENDING_NEVER_SETTLED =
  * Read back the results the sandbox recorded, mapping any test() callback that
  * registered a pending slot but never settled to a failure.
  *
- * Called from the catch path to preserve results already recorded before a
- * top-level throw: the outer catch used to return a single synthetic failure,
- * discarding every test() result the script had produced before it threw. The
- * success path reads __results with the same shape inline; the two share
- * PENDING_NEVER_SETTLED so the never-settled mapping cannot drift.
- *
- * Its reach narrowed when the post-response script gained its own error
- * boundary: a script that throws is now recorded inline and never reaches the
- * outer catch, so what is left here is a throw from the prelude (where
- * __results does not exist yet, and this yields []) and a rethrown timeout
- * (which the caller deliberately does not recover from). Kept because the read
- * must stay defensive either way, and because it is the only path that can
- * still salvage results if anything else between the prelude and the readback
- * ever throws.
- *
- * The read is defensive: if the context never got far enough to define
- * __results (a compile error, or a throw inside the prelude), or the script
- * corrupted the accumulator, it yields [].
+ * Yields [] and says why in `lost` when they cannot be read. Never throws, so a
+ * script that spoils its results still has its variables read, and the caller
+ * decides how to report the loss.
  *
  * Read as JSON serialised in-context, exactly like the variable store, and for
  * the same reason: __results is a plain global that sandboxed code can replace,
  * so it can absolutely carry script-supplied accessors. Reading the array itself
  * would run those getters on the host stack with the timeout already disarmed.
  */
-function readRecordedResults(context: vm.Context, budget: number): TestResult[] {
-  try {
-    const rawResults = (readSandboxJson(
-      context, '__resultsJson()', Math.max(1, budget),
-    ) as SandboxTestResult[]) || [];
-    return rawResults.map(raw =>
-      raw.status === 'pending'
-        ? {
-            description: raw.description,
-            status: 'fail',
-            error: PENDING_NEVER_SETTLED,
-          }
-        : (raw as TestResult),
-    );
-  } catch {
+function readRecordedResults(context: vm.Context, timeout: number, lost: string[]): TestResult[] {
+  const raw = readOrReportLost(context, '__resultsJson()', timeout, 'the test results', lost);
+  if (lost.length > 0) return [];
+  if (!isResultList(raw)) {
+    lost.push('the test results (they are not a list of results)');
     return [];
   }
+  return raw.map(entry =>
+    entry.status === 'pending'
+      ? {
+          description: entry.description,
+          status: 'fail',
+          error: PENDING_NEVER_SETTLED,
+        }
+      : (entry as TestResult),
+  );
+}
+
+/**
+ * Only the status is checked, because an entry that is not a failure counts as
+ * passed. A name may be anything: `test(res.status, ...)` is a valid call.
+ */
+function isResultList(raw: unknown): raw is SandboxTestResult[] {
+  return Array.isArray(raw)
+    && raw.every(entry => ['pass', 'fail', 'pending'].includes((entry as SandboxTestResult | null)?.status ?? ''));
 }
 
 /**
@@ -623,18 +629,10 @@ export function runTestJob(
       // in-context like the variable store: __results is a writable global, so
       // sandboxed code can leave getters on it, and reading the array directly
       // would run them host-side once the timeout no longer applies.
-      const rawResults = (readSandboxJson(
-        context, '__resultsJson()', budget(),
-      ) as SandboxTestResult[]) || [];
-      const results: TestResult[] = rawResults.map(raw =>
-        raw.status === 'pending'
-          ? {
-              description: raw.description,
-              status: 'fail',
-              error: PENDING_NEVER_SETTLED,
-            }
-          : (raw as TestResult),
-      );
+      // The read gets the whole budget, not what the script left of it: with a
+      // millisecond to go every recorded result would be lost.
+      const lostResults: string[] = [];
+      const results = readRecordedResults(context, timeout, lostResults);
       // A script that threw still reports, after whatever it and the assertions
       // recorded. Same entry the outer catch would have produced — the only
       // difference is that getting here means the assertions ran too.
@@ -645,13 +643,23 @@ export function runTestJob(
           error: `${scriptError.label}: ${scriptError.message}`,
         });
       }
+      // A failure rather than a warning: with no results and nothing failed, the
+      // run would read as a script that had nothing to check.
+      if (lostResults.length > 0) {
+        results.push({
+          description: 'Script error',
+          status: 'fail',
+          error: describeLost(lostResults),
+        });
+      }
       // A double parse inside a test() block is caught by test() itself, so it
       // never reaches the outer catch — scan the recorded failures too. Only
       // failures carry an error, so filtering on it is the same as filtering
       // on status.
       const failureMessages = results
         .map(r => r.error)
-        .filter(Boolean)
+        // A script can throw anything, and joining an object can throw in turn.
+        .filter(error => typeof error === 'string')
         .join('\n');
       // The warning is about the SCRIPT's own test() blocks, so the declared
       // assertions are subtracted back out — one entry each — or the author is
@@ -670,13 +678,18 @@ export function runTestJob(
         // test result: its outcome is a variable, not a check, and inventing a
         // failing assertion for it would inflate the reported test count.
         ...varFailures,
-        ...(scriptError ? [] : detectUnreportedAssertions(script, scriptResultCount)),
+        ...(scriptError || lostResults.length > 0 ? [] : detectUnreportedAssertions(script, scriptResultCount)),
         ...detectDoubleParse(failureMessages),
       ];
+      const lost: string[] = [];
+      const kept = {
+        variables: extractBruVars(context, timeout, lost),
+        ...extractBruEffects(context, timeout, lost),
+      };
+      if (lost.length > 0) warnings.push(describeLost(lost));
       return {
         results,
-        variables: extractBruVars(context, timeout),
-        ...extractBruEffects(context, timeout),
+        ...kept,
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     } catch (error: unknown) {
@@ -699,7 +712,14 @@ export function runTestJob(
       // test that was the very thing spinning) is noise, and the run's contract
       // is a single clean "Script timeout" result.
       const recovered =
-        context && !isTimeout ? readRecordedResults(context, timeout) : [];
+        context && !isTimeout ? readRecordedResults(context, timeout, []) : [];
+
+      const lost: string[] = [];
+      const kept = {
+        variables: context ? extractBruVars(context, timeout, lost) : {},
+        ...(context ? extractBruEffects(context, timeout, lost) : {}),
+      };
+      if (lost.length > 0) warnings.push(describeLost(lost));
 
       return {
         results: [
@@ -712,8 +732,7 @@ export function runTestJob(
               : `${label}: ${message}`,
           },
         ],
-        variables: context ? extractBruVars(context, timeout) : {},
-        ...(context ? extractBruEffects(context, timeout) : {}),
+        ...kept,
         ...(warnings.length > 0 ? { warnings } : {}),
       };
     }

@@ -88,6 +88,24 @@ describe('sandbox fork (real child)', () => {
     expect(elapsed).toBeLessThan(3000);
   }, 10_000);
 
+  it('does not kill a child that is still reading back what the script did', async () => {
+    const slow = '{ toJSON: function () { var e = Date.now() + 900; while (Date.now() < e) {} return 1; } }';
+    const job: SandboxJob = {
+      kind: 'pre-request',
+      script: `bru.setVar("a", ${slow}); req.setBody(${slow}); req.setHeader("x-sign", "1");`,
+      request: { url: 'https://example.test', method: 'POST', headers: {}, body: null },
+      timeout: 1500,
+    };
+
+    // Two slow reads together outlast the script budget plus the overhead.
+    const out = await runInWorker(job, { workerPath, handshakeOverheadMs: 200 });
+
+    if (out.kind !== 'pre-request') throw new Error('unreachable');
+    expect(out.result.error).toBeUndefined();
+    expect(out.result.variables).toEqual({ a: 1 });
+    expect(out.result.mutations.headers).toEqual({ 'x-sign': '1' });
+  }, 15_000);
+
   it('sleeps and awaits inside the built worker, not just in the source tree', async () => {
     // The clock lives in its own module, so the unit tests would stay green even
     // if the bundler dropped it from the chunk the worker imports — the same

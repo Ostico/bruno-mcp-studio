@@ -293,9 +293,15 @@ describe('req: changing', () => {
     const proto = (await mutationsOf('__reqMutations = { headers: JSON.parse(\'{"__proto__":"x","ok":"1"}\') };')).headers!;
     expect(Object.keys(proto)).toEqual(['ok']);
     expect(Object.getPrototypeOf(proto)).toBe(Object.prototype);
-    expect(await mutationsOf('__reqMutationsJson = function () { return "{"; };')).toEqual({});
     expect(await mutationsOf('__reqMutations = [1];')).toEqual({});
-    expect(await mutationsOf('__reqMutations = { get url() { throw new Error("no"); } };')).toEqual({});
+    for (const unreadable of [
+      '__reqMutationsJson = function () { return "{"; };',
+      '__reqMutations = { get url() { throw new Error("no"); } };',
+    ]) {
+      const outcome = await pre(unreadable);
+      expect(outcome.mutations).toEqual({});
+      expect(outcome.error).toContain('Could not read back what the script did');
+    }
   });
 });
 

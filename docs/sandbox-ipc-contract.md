@@ -174,6 +174,9 @@ second tsup entry) with:
 - **Two independent budgets**: a spawn/handshake budget (the child failed to come
   up) and the script `timeout` (the script ran too long). They are not the same
   number and must not be conflated.
+- **The kill deadline covers the reads after the script.** What the script did is
+  read back in three steps, each allowed the whole script `timeout` again, so the
+  parent waits four times that budget plus the spawn overhead before it kills.
 - **Escalating kill**: `SIGTERM`, a short grace period, then `SIGKILL`. The
   parent resolves the job as a timeout failure naming the script; it never hangs
   waiting on a child that will not exit.

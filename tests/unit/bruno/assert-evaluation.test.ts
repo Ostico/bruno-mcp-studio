@@ -571,12 +571,14 @@ describe('declared assertions — results cross back as inert data', () => {
     expect(Array.isArray(results)).toBe(true);
   });
 
-  it('survives an accumulator that cannot be serialised', () => {
+  it('fails on an accumulator that cannot be serialised', () => {
     const { results } = runTestJob('', response(), 5000, undefined, [
       { name: '(__results = [{ description: "a", status: "pass" }], __results[0].self = __results[0], 200)', value: 'eq 200' },
     ]);
-    // A circular accumulator degrades to [] rather than taking the run down.
-    expect(Array.isArray(results)).toBe(true);
+    expect(results).toEqual([expect.objectContaining({
+      status: 'fail',
+      error: expect.stringContaining('the test results'),
+    })]);
   });
 });
 

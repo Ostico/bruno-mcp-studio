@@ -156,12 +156,46 @@ describe('runInWorker failure and timeout paths', () => {
     );
     const out = await p; // never emits a message; the deadline resolves it
     if (out.kind !== 'test') throw new Error('unreachable');
-    expect(out.result.results[0].error).toMatch(/exceeded its 10ms budget/);
+    expect(out.result.results[0].error).toMatch(/exceeded its 40ms budget/);
 
     expect(children[0].signals[0]).toBe('SIGTERM');
     // SIGKILL follows after the grace period.
     await new Promise(r => setTimeout(r, 30));
     expect(children[0].signals).toContain('SIGKILL');
+  });
+
+  // The child may spend the whole script budget and then the same again on each
+  // of the three reads that follow it.
+  it.each([
+    ['test', testJob],
+    ['pre-request', { kind: 'pre-request', script: '', request: { url: 'https://example.test', method: 'GET', headers: {}, body: null }, timeout: 0 } as SandboxJob],
+  ])('leaves a %s child time to read back what the script did', async (_kind, job) => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    try {
+      const p = runInWorker({ ...job, timeout: 1000 }, baseOpts());
+      await tick();
+      jest.advanceTimersByTime(4019);
+      expect(children[0].signals).toEqual([]);
+      jest.advanceTimersByTime(1);
+      expect(children[0].signals).toEqual(['SIGTERM']);
+      await p;
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  // Node turns a longer delay into 1ms, which would kill the child at once.
+  it('does not ask for a longer delay than a timer can hold', async () => {
+    const timer = jest.spyOn(global, 'setTimeout');
+    try {
+      const p = runInWorker({ ...testJob, timeout: 2 ** 29 }, baseOpts());
+      await tick();
+      expect(timer.mock.calls.map(([, ms]) => ms)).toEqual([2 ** 31 - 1]);
+      children[0].emit('message', passReply);
+      await expect(p).resolves.toEqual(passReply);
+    } finally {
+      timer.mockRestore();
+    }
   });
 
   it('caps captured child output instead of growing without bound', async () => {

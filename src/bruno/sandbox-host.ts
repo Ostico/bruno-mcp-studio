@@ -25,6 +25,7 @@ import path from 'node:path';
 import { deriveMaxConcurrency, readMachine, type MachineReadings } from './concurrency.js';
 import {
   DEFAULT_TIMEOUT,
+  READS_AFTER_SCRIPT,
   WORKER_ARGV_SENTINEL,
   failingResultFor,
   type SandboxJob,
@@ -40,6 +41,9 @@ import type {
 
 /** Milliseconds allowed for spawn + prelude on top of the script's own budget. */
 const DEFAULT_HANDSHAKE_OVERHEAD_MS = 1000;
+
+/** The longest delay a Node timer holds; a longer one fires after 1ms. */
+const MAX_TIMER_MS = 2 ** 31 - 1;
 
 /** How long to wait after SIGTERM before escalating to SIGKILL. */
 const DEFAULT_KILL_GRACE_MS = 200;
@@ -357,15 +361,21 @@ export async function runInWorker(
       child.stdout?.on('data', capture);
       child.stderr?.on('data', capture);
 
+      // The script's budget, and the same again for each read that follows it: a
+      // child killed during those reads loses everything the script did.
+      const deadlineMs = Math.min(
+        job.timeout * (1 + READS_AFTER_SCRIPT) + handshakeOverheadMs,
+        MAX_TIMER_MS,
+      );
       deadlineTimer = setTimeout(() => {
         killChild();
         finish(
           failingResultFor(
             job.kind,
-            `sandbox worker exceeded its ${job.timeout}ms budget and was terminated`,
+            `sandbox worker exceeded its ${deadlineMs}ms budget and was terminated`,
           ),
         );
-      }, job.timeout + handshakeOverheadMs);
+      }, deadlineMs);
 
       child.on('message', (reply: SandboxJobResult) => {
         finish(reply);
