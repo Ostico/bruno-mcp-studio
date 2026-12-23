@@ -1,7 +1,6 @@
 import {
   redactMetadata,
   toTranscriptEntry,
-  transcriptBytes,
   transcriptCapReached,
   toWebsocketDetail,
   REDACTED,
@@ -103,20 +102,11 @@ describe('frame and transcript ceilings', () => {
     expect(entry.bytes).toBe(200);
   });
 
-  it('sums wire bytes across the transcript', () => {
-    const entries = [
-      toTranscriptEntry({ direction: 'sent', offset_ms: 0, payload: 'a'.repeat(10) }),
-      toTranscriptEntry({ direction: 'received', offset_ms: 1, payload: 'b'.repeat(15) }),
-    ];
-    expect(transcriptBytes(entries)).toBe(25);
-  });
-
   it('reports the cumulative cap independently of the count and timeout bounds', () => {
-    const entries = [
-      toTranscriptEntry({ direction: 'received', offset_ms: 1, payload: 'z'.repeat(120) }),
-    ];
-    expect(transcriptCapReached(entries, { maxTranscriptBytes: 100 })).toBe(true);
-    expect(transcriptCapReached(entries, { maxTranscriptBytes: 1000 })).toBe(false);
+    expect(transcriptCapReached(99, { maxTranscriptBytes: 100 })).toBe(false);
+    expect(transcriptCapReached(100, { maxTranscriptBytes: 100 })).toBe(true);
+    expect(transcriptCapReached(1_048_575)).toBe(false);
+    expect(transcriptCapReached(1_048_576)).toBe(true);
   });
 
   // The cumulative ceiling used to be enforced only by the caller's stop check,
@@ -142,7 +132,7 @@ describe('frame and transcript ceilings', () => {
       const second = toTranscriptEntry(
         { direction: 'received', offset_ms: 1, payload: 'b'.repeat(500) },
         { includePayloads: true, maxTranscriptBytes: 100 },
-        transcriptBytes([first]),
+        first.bytes,
       );
       expect(second.payload).toHaveLength(40);
     });

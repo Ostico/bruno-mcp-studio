@@ -300,6 +300,67 @@ describe('what a transcript entry says about its frame', () => {
     expect(result.websocket!.stop_reason).toBe('count');
   });
 
+  it.each(['ping', 'pong'])('ends a session whose peer sends nothing but a flood of %ss', async (kind) => {
+    drive = (socket) => {
+      for (let n = 0; n < 1500; n += 1) socket.emit(kind, Buffer.alloc(0));
+    };
+
+    const result = await call();
+
+    expect(result.websocket!.transcript).toHaveLength(1000);
+    expect(result.websocket!.stop_reason).toBe('bytes');
+    expect(result.websocket!.truncated).toBe(true);
+    expect(result.warnings).toContain(
+      'The session ended because the peer sent 1000 ping and pong frames, the most one session records',
+    );
+  });
+
+  it('counts pings and pongs together, and goes on below the limit', async () => {
+    drive = (socket) => {
+      for (let n = 0; n < 499; n += 1) {
+        socket.emit('ping', Buffer.alloc(0));
+        socket.emit('pong', Buffer.alloc(0));
+      }
+      socket.emit('ping', Buffer.alloc(0));
+      socket.emit('close');
+    };
+
+    const result = await call();
+
+    expect(result.websocket!.transcript).toHaveLength(1000); // 999 and the close
+    expect(result.websocket!.stop_reason).toBe('closed');
+    expect(result.warnings?.join() ?? '').not.toContain('ping and pong');
+  });
+
+  it('counts control frames towards the byte ceiling', async () => {
+    drive = (socket) => {
+      for (let n = 0; n < 5; n += 1) socket.emit('ping', Buffer.alloc(100));
+    };
+
+    const result = await call(undefined, new Map(), { maxTranscriptBytes: 250 });
+
+    expect(result.websocket!.transcript).toHaveLength(3);
+    expect(result.websocket!.stop_reason).toBe('bytes');
+    expect(result.warnings?.join() ?? '').not.toContain('ping and pong');
+  });
+
+  it('clips to what earlier frames left of the byte ceiling', async () => {
+    drive = (socket) => {
+      socket.emit('message', Buffer.from('a'.repeat(60)));
+      socket.emit('message', Buffer.from('b'.repeat(60)));
+    };
+
+    const result = await call(undefined, new Map(), { includePayloads: true, maxTranscriptBytes: 100 });
+
+    expect(result.websocket!.transcript.map((entry) => entry.payload?.length)).toEqual([60, 40]);
+    expect(result.websocket!.stop_reason).toBe('bytes');
+  });
+
+  it('refuses a frame larger than a session can hold, before it is buffered', async () => {
+    await call();
+    expect(dials[0].options.maxPayload).toBe(8 * 1024 * 1024);
+  });
+
   it('reads a frame that arrived as an ArrayBuffer rather than a Buffer', async () => {
     drive = (socket) => {
       socket.emit('message', new Uint8Array([0x68, 0x69]).buffer);

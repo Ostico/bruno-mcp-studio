@@ -55,16 +55,15 @@ const CREDENTIAL_NAMES: readonly string[] = [
 
 export const REDACTED = '[redacted]';
 
-/** Per-frame ceiling handed to `ws` as `maxPayload`. */
+/** The most of one frame's payload that a transcript records. */
 export const DEFAULT_MAX_FRAME_BYTES = 65_536;
 
 /**
  * Cumulative transcript ceiling, which becomes a third stop reason alongside the
  * message count and the timeout.
  *
- * `ws` defaults `maxPayload` to 100 MB. At the default 50-message cap that is a
- * 5 GB in-memory transcript serialised into an MCP response, so neither bound may
- * be left at its library default.
+ * This and the per-frame ceiling bound what is reported. What a session holds in
+ * memory is bounded where the socket is opened, by `maxPayload`.
  */
 export const DEFAULT_MAX_TRANSCRIPT_BYTES = 1_048_576;
 
@@ -187,27 +186,19 @@ export function toTranscriptEntry(
 }
 
 /**
- * Total bytes a transcript has accounted for, whether or not payloads were kept.
- *
- * Counted from the wire size rather than from what was recorded, so turning
- * payload recording off does not silently raise the effective cap.
- */
-export function transcriptBytes(entries: readonly WebsocketTranscriptEntry[]): number {
-  return entries.reduce((sum, e) => sum + e.bytes, 0);
-}
-
-/**
- * Decide whether the cumulative ceiling has been reached.
+ * Decide whether the cumulative ceiling has been reached, given the wire bytes
+ * recorded so far. The wire size rather than what was kept, so turning payload
+ * recording off does not silently raise the effective cap.
  *
  * Separate from the count and timeout bounds because it is reported as its own
  * stop reason — "bytes" and "count" mean different things to whoever reads the
  * result, and collapsing them would hide which limit actually bit.
  */
 export function transcriptCapReached(
-  entries: readonly WebsocketTranscriptEntry[],
+  recordedBytes: number,
   options: TranscriptOptions = {},
 ): boolean {
-  return transcriptBytes(entries) >= (options.maxTranscriptBytes ?? DEFAULT_MAX_TRANSCRIPT_BYTES);
+  return recordedBytes >= (options.maxTranscriptBytes ?? DEFAULT_MAX_TRANSCRIPT_BYTES);
 }
 
 /** Assemble the result detail, stating truncation rather than leaving it implied. */

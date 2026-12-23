@@ -291,6 +291,47 @@ describe('each bound stops the session and names itself', () => {
     }
   }, 10000);
 
+  it('stays responsive while a peer floods it with pings', async () => {
+    const harness = await startServer((socket) => {
+      const flood = () => {
+        if (socket.readyState !== socket.OPEN) return;
+        for (let n = 0; n < 2000; n += 1) socket.ping();
+        setImmediate(flood);
+      };
+      flood();
+    });
+    try {
+      const startedAt = Date.now();
+      const [result] = await run(
+        await collection({ 'bru.bru': bruWs('127.0.0.1', harness.port) }),
+        { maxDurationMs: 5000 },
+      );
+      expect(result.websocket?.stop_reason).toBe('bytes');
+      expect(result.websocket?.transcript.length).toBeLessThanOrEqual(1001);
+      expect(Date.now() - startedAt).toBeLessThan(3000);
+    } finally {
+      await stop(harness);
+    }
+  }, 10000);
+
+  it('refuses a frame above 8 MB and says why', async () => {
+    const harness = await startServer((socket) => {
+      socket.send(Buffer.alloc(8 * 1024 * 1024 + 1));
+    });
+    try {
+      const [result] = await run(
+        await collection({ 'bru.bru': bruWs('127.0.0.1', harness.port) }),
+        { maxDurationMs: 5000 },
+      );
+      expect(result.error).toBe(
+        'WebSocket session failed: the peer sent a frame above 8388608 bytes, the fixed limit for one frame',
+      );
+      expect(result.websocket?.transcript.some((entry) => entry.direction === 'received')).toBe(false);
+    } finally {
+      await stop(harness);
+    }
+  }, 10000);
+
   it('stops on the idle bound long before the clock, once the peer has answered', async () => {
     const harness = await startServer((socket) => {
       socket.on('message', (data) => socket.send(`echo:${data.toString()}`));
