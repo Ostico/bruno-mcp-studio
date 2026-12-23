@@ -26,7 +26,6 @@ import { substitute } from './env-loader.js';
 import { redactUrl, appendQueryCredential } from './request-redaction.js';
 import {
   toTranscriptEntry,
-  transcriptBytes,
   transcriptCapReached,
   toWebsocketDetail,
   type TranscriptEntryInput,
@@ -96,6 +95,15 @@ const CLOSE_GRACE_MS = 250;
  * display, which is the worst way for a check to go green.
  */
 const MAX_SCRIPT_TRANSCRIPT_BYTES = 8 * 1024 * 1024;
+
+/**
+ * The most ping and pong frames one session records before it ends.
+ *
+ * They are free for the peer: an empty one adds nothing to the byte ceiling and
+ * none of them counts as a message, so without a bound of their own a peer that
+ * does nothing else fills the transcript for as long as the session lasts.
+ */
+const MAX_CONTROL_FRAMES = 1000;
 
 /**
  * engine.io's OPEN and PING frames, and the PONG this may answer with.
@@ -207,15 +215,6 @@ const HONOURED_MESSAGE_TYPES = new Set(['text', 'json', 'xml']);
 type RecordedFrame = Omit<TranscriptEntryInput, 'offset_ms' | 'type'> & {
   type: WebsocketFrameType;
 };
-
-/**
- * The frames that carry an application payload.
- *
- * `maxMessages` counts these and not control frames: a keepalive is not an answer,
- * and a peer that pings once a second would otherwise reach the message bound on
- * its own and report `count` for a session that received nothing.
- */
-const DATA_FRAME_TYPES = new Set<WebsocketFrameType>(['text', 'binary']);
 
 /** One frame this session will send, with the name the file gave it. */
 interface PlannedFrame {
@@ -509,6 +508,7 @@ export async function executeWebsocketRequest(
   // process.
   const scriptFrames: WebsocketTranscriptEntry[] = [];
   let scriptBytes = 0;
+  let recordedBytes = 0;
 
   const startedAt = Date.now();
   const offset = () => Date.now() - startedAt;
@@ -522,13 +522,14 @@ export async function executeWebsocketRequest(
   const record = (frame: RecordedFrame) => {
     const offset_ms = offset();
     // The running total is what lets the entry clip itself to the cumulative
-    // ceiling. Computed from the transcript rather than carried in a counter so
-    // there is one source of truth for it.
-    transcript.push(
-      toTranscriptEntry({ ...frame, offset_ms }, options, transcriptBytes(transcript)),
-    );
+    // ceiling. Carried in a counter: summing the transcript for every frame costs
+    // more with each one, and a flood of small frames then holds up the timers
+    // that are meant to end the session.
+    const entry = toTranscriptEntry({ ...frame, offset_ms }, options, recordedBytes);
+    transcript.push(entry);
+    const { bytes } = entry;
+    recordedBytes += bytes;
 
-    const bytes = frame.bytes ?? Buffer.byteLength(frame.payload, 'utf8');
     if (scriptBytes + bytes <= MAX_SCRIPT_TRANSCRIPT_BYTES) {
       scriptBytes += bytes;
       scriptFrames.push({
@@ -562,6 +563,9 @@ export async function executeWebsocketRequest(
     socket = new WebSocket(dialUrl, terms.protocols, {
       headers,
       handshakeTimeout: maxDurationMs,
+      // `ws` allows 100 MB, and holds a whole frame in memory before handing it
+      // over. Above this one no script could examine it anyway.
+      maxPayload: MAX_SCRIPT_TRANSCRIPT_BYTES,
       ...(terms.protocolVersion !== undefined ? { protocolVersion: terms.protocolVersion } : {}),
       // Both branches are load-bearing. `pinnedLookup([])` fails closed with
       // ENOTFOUND by design, and the allowlisted-hostname path returns no addresses
@@ -592,6 +596,9 @@ export async function executeWebsocketRequest(
   // that has stopped talking. Without it any `sendIntervalMs` above the idle timeout
   // would end the session after its first message, every time.
   let sending = planned.frames.length > 0;
+
+  let received = 0;
+  let controlFrames = 0;
 
   // How far the sequence actually got. Read after the session rather than reported
   // from inside the loop: the loop learns it was stopped one microtask after the
@@ -738,12 +745,13 @@ export async function executeWebsocketRequest(
         }
       }
 
-      const received = transcript.filter(
-        (entry) => entry.direction === 'received' && DATA_FRAME_TYPES.has(entry.type),
-      ).length;
+      // Counted here, so control frames are not: a keepalive is not an answer, and
+      // a peer that pings once a second would otherwise reach the message bound on
+      // its own and report `count` for a session that received nothing.
+      received += 1;
       if (received >= maxMessages) {
         finish('count');
-      } else if (transcriptCapReached(transcript, options)) {
+      } else if (transcriptCapReached(recordedBytes, options)) {
         finish('bytes');
       }
     });
@@ -753,27 +761,34 @@ export async function executeWebsocketRequest(
     // itself, below this code, so that reply is not in the transcript.
     // A control frame's own payload is opaque application data and is almost always
     // empty; it is recorded as text, and `bytes` is what actually arrived.
-    socket.on('ping', (data: Buffer) => {
+    const onControlFrame = (type: 'ping' | 'pong') => (data: Buffer) => {
       if (stopped) return;
       record({
         direction: 'received',
         payload: data.toString('utf8'),
-        type: 'ping',
+        type,
         bytes: data.length,
       });
-    });
+      controlFrames += 1;
+      if (controlFrames >= MAX_CONTROL_FRAMES) {
+        warnings.push(
+          `The session ended because the peer sent ${MAX_CONTROL_FRAMES} ping and pong frames, `
+            + 'the most one session records',
+        );
+        finish('bytes');
+      } else if (transcriptCapReached(recordedBytes, options)) {
+        finish('bytes');
+      }
+    };
+    socket.on('ping', onControlFrame('ping'));
+    socket.on('pong', onControlFrame('pong'));
 
-    socket.on('pong', (data: Buffer) => {
-      if (stopped) return;
-      record({
-        direction: 'received',
-        payload: data.toString('utf8'),
-        type: 'pong',
-        bytes: data.length,
-      });
-    });
-
-    socket.on('error', (error: Error) => finish('error', error.message));
+    socket.on('error', (error: NodeJS.ErrnoException) => finish(
+      'error',
+      error.code === 'WS_ERR_UNSUPPORTED_MESSAGE_LENGTH'
+        ? `the peer sent a frame above ${MAX_SCRIPT_TRANSCRIPT_BYTES} bytes, the fixed limit for one frame`
+        : error.message,
+    ));
 
     socket.on('close', (code: number, reason: Buffer) => {
       // The close frame is the session's last word, and until now it was thrown

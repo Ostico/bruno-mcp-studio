@@ -747,7 +747,7 @@ A collection may hold gRPC and WebSocket requests alongside HTTP ones. This serv
 
 **`run_collection` runs both.** A gRPC request performs one unary call against the service its `.proto` declares; a WebSocket request opens the socket, sends the frames the file stores and records what comes back until a bound is reached. Each reports its own detail: a gRPC result carries the gRPC status code, the details string and redacted trailing metadata, and a WebSocket result carries the transcript, the `stop_reason` that ended it and whether it was truncated. The gRPC code lives in its own field and is never mapped onto the result's `status`, because gRPC's OK is `0` and `0` is this API's refusal sentinel — a successful call and a security refusal would otherwise be indistinguishable in the field read first.
 
-A WebSocket session has no natural end, so it is bounded, and every bound is settable per run under `run_collection`'s `websocket` argument:
+A WebSocket session has no natural end, so it is bounded, and every bound below is settable per run under `run_collection`'s `websocket` argument:
 
 | Bound | Default | What it does |
 |---|---|---|
@@ -759,6 +759,8 @@ A WebSocket session has no natural end, so it is bounded, and every bound is set
 | `maxFrameBytes` | 65536 | Per-frame ceiling on recorded payload |
 | `maxTranscriptBytes` | 1048576 | Cumulative ceiling, counted from wire size |
 | `engineIoKeepalive` | `false` | Answer an engine.io `2` with a `3` |
+
+Two more are fixed: a frame above 8 MB fails the session, and 1000 ping and pong frames end it with `stop_reason: "bytes"` and a warning.
 
 The wall-clock ceiling is a safety bound rather than a schedule, so `idleTimeoutMs` is what usually ends a session: once nothing has arrived for 1500 ms it stops and reports `stop_reason: "idle"`, which is not counted as truncation because no cap bit and the ceiling went unspent. The clock is armed by the first frame, not at connect, so a listen-only request that authors no messages still waits out `maxDurationMs` for a peer that may yet speak. Set it to `0` for a protocol whose gaps are longer than its answers.
 
