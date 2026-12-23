@@ -76,13 +76,16 @@ describe('TestRunner', () => {
       expect(results[0].error).toContain('out of range');
     });
 
-    it('should fall back to empty results when the script nullifies __results', async () => {
+    it('fails when the script nullifies __results', async () => {
       // A script can reassign the internal results accumulator to a falsy value;
-      // the runner must defensively return [] rather than null.
+      // an empty list would hide any check that had failed before that.
       const script = `__results = null;`;
       const mockResponse = { status: 200, statusText: 'OK', headers: {}, body: null, responseTime: 10 };
       const { results } = await TestRunner.runScript(script, mockResponse);
-      expect(results).toEqual([]);
+      expect(results).toEqual([expect.objectContaining({
+        status: 'fail',
+        error: expect.stringContaining('the test results'),
+      })]);
     });
 
     it('should label a thrown value whose constructor has no name as a generic Error', async () => {
@@ -158,17 +161,16 @@ describe('TestRunner', () => {
       expect(results.some(r => r.description === 'Script error')).toBe(true);
     });
 
-    it('collapses to a single failure when a throw follows a nullified accumulator', async () => {
-      // Recovery is defensive: a script that nullifies the results accumulator
-      // and then throws leaves nothing to recover, so the run reports just the
-      // single script error rather than crashing while trying to read it.
+    it('reports the throw and the loss when a throw follows a nullified accumulator', async () => {
+      // Both are worth knowing: what stopped the script, and that the results it
+      // had recorded before that are gone.
       const script = `__results = null; throw new Error("boom");`;
       const mockResponse = { status: 200, statusText: 'OK', headers: {}, body: null, responseTime: 10 };
       const { results } = await TestRunner.runScript(script, mockResponse);
 
-      expect(results).toHaveLength(1);
-      expect(results[0].description).toBe('Script error');
+      expect(results.map(r => r.status)).toEqual(['fail', 'fail']);
       expect(results[0].error).toContain('boom');
+      expect(results[1].error).toContain('the test results');
     });
 
     it('should provide res.getBody() in VM context', async () => {

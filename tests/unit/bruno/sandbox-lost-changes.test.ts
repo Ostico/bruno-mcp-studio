@@ -102,6 +102,68 @@ describe('a test script', () => {
     expect(result.warnings).toEqual([`Could not read back what the script did: the variables (${NOT_JSON})`]);
   });
 
+  it('keeps its results when it ends with little of its budget left', () => {
+    const result = runTestJob(
+      `var t = Date.now(); test('t', function () {});
+       var read = __resultsJson;
+       __resultsJson = function () { var e = Date.now() + 400; while (Date.now() < e) {} return read(); };
+       while (Date.now() < t + 700) {}`,
+      response,
+      1000,
+    );
+    expect(result.results).toEqual([expect.objectContaining({ description: 't', status: 'pass' })]);
+  });
+
+  // An empty list would read as a script with nothing to check.
+  it('fails when its results cannot be read, and keeps its variables', () => {
+    const result = runTestJob(
+      `bru.setVar('a', 1); test('t', function () { expect(1).to.equal(1); });
+       test('u', function () { expect(1).to.equal(1); }); expect(1).to.equal(1);
+       __resultsJson = function () { for (;;) {} };`,
+      response,
+      200,
+    );
+    expect(result.results).toEqual([{
+      description: 'Script error',
+      status: 'fail',
+      error: 'Could not read back what the script did: the test results (reading them took longer than 200ms)',
+    }]);
+    expect(result.variables).toEqual({ a: 1 });
+    expect(result.warnings).toBeUndefined();
+  });
+
+  it('keeps its results when one of them holds an error that is not text', () => {
+    const result = runTestJob(
+      "test('b', function () { throw { message: { toString: 1 } }; }); test('c', function () {});",
+      response,
+      1000,
+    );
+    expect(result.results.map(r => [r.description, r.status])).toEqual([['b', 'fail'], ['c', 'pass']]);
+  });
+
+  // A failed check must not vanish because another entry cannot be serialised.
+  it.each([
+    ['a BigInt in an error', `test('b', function () { throw { message: BigInt(1) }; });`, NOT_JSON],
+    ['a circular description', `${CIRCULAR} test(o, function () {});`, NOT_JSON],
+    ['a list replaced with null', '__results = null;', 'they are not a list of results'],
+    ['a list replaced with an object', '__results = {};', 'they are not a list of results'],
+    ['a list that holds null', '__results = [null];', 'they are not a list of results'],
+    ['a list that holds text', '__results = ["pass"];', 'they are not a list of results'],
+  ])('fails on %s', (_what, script, why) => {
+    const result = runTestJob(
+      `bru.setVar('a', 1); test('real', function () { expect(1).to.equal(2); }); ${script}`,
+      response,
+      1000,
+    );
+    expect(result.results).toEqual([{
+      description: 'Script error',
+      status: 'fail',
+      error: `Could not read back what the script did: the test results (${why})`,
+    }]);
+    expect(result.variables).toEqual({ a: 1 });
+    expect(result.warnings).toBeUndefined();
+  });
+
   it('says nothing when everything was read', () => {
     const result = runTestJob("bru.setVar('a', 1); test('t', function () {});", response, 1000);
     expect(result.variables).toEqual({ a: 1 });

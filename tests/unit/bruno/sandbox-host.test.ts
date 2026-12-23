@@ -156,12 +156,32 @@ describe('runInWorker failure and timeout paths', () => {
     );
     const out = await p; // never emits a message; the deadline resolves it
     if (out.kind !== 'test') throw new Error('unreachable');
-    expect(out.result.results[0].error).toMatch(/exceeded its 10ms budget/);
+    expect(out.result.results[0].error).toMatch(/exceeded its 40ms budget/);
 
     expect(children[0].signals[0]).toBe('SIGTERM');
     // SIGKILL follows after the grace period.
     await new Promise(r => setTimeout(r, 30));
     expect(children[0].signals).toContain('SIGKILL');
+  });
+
+  // The child may spend the whole script budget and then the same again on each
+  // of the three reads that follow it.
+  it.each([
+    ['test', testJob],
+    ['pre-request', { kind: 'pre-request', script: '', request: { url: 'https://example.test', method: 'GET', headers: {}, body: null }, timeout: 0 } as SandboxJob],
+  ])('leaves a %s child time to read back what the script did', async (_kind, job) => {
+    jest.useFakeTimers({ doNotFake: ['setImmediate'] });
+    try {
+      const p = runInWorker({ ...job, timeout: 1000 }, baseOpts());
+      await tick();
+      jest.advanceTimersByTime(4019);
+      expect(children[0].signals).toEqual([]);
+      jest.advanceTimersByTime(1);
+      expect(children[0].signals).toEqual(['SIGTERM']);
+      await p;
+    } finally {
+      jest.useRealTimers();
+    }
   });
 
   it('caps captured child output instead of growing without bound', async () => {

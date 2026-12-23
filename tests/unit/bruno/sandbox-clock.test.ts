@@ -309,6 +309,18 @@ describe('the clock does not weaken the sandbox', () => {
     expect(elapsed).toBeLessThan(2000);
   });
 
+  it('does not run script code on the host to read the clock', () => {
+    const started = Date.now();
+    runPreRequestJob(
+      `__clockStateJson = function () {
+        return { toString: function () { var e = Date.now() + 3000; while (Date.now() < e) {} return '{}'; } };
+      };`,
+      request,
+      300,
+    );
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
+
   it('survives a script that overwrites the clock’s own globals', () => {
     // Every name the pump reads is a plain global the script can reassign.
     // Losing the clock has to degrade to "no more waiting", never to a crash

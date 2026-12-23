@@ -37,6 +37,7 @@
  */
 import vm from 'node:vm';
 import { describeSandboxError, isTimeoutMessage } from './sandbox-errors.js';
+import { readSandboxJson } from './sandbox-json.js';
 
 /**
  * How many timers one __advanceClock call will fire before handing control back
@@ -261,9 +262,7 @@ export function sleepSync(ms: number): void {
 /** Read the clock's state, or undefined if the script has broken the clock. */
 function readClockState(context: vm.Context, budget: number): ClockState | undefined {
   try {
-    return JSON.parse(
-      vm.runInContext('__clockStateJson()', context, { timeout: budget }) as string,
-    ) as ClockState;
+    return readSandboxJson(context, '__clockStateJson()', budget) as ClockState;
   } catch (error: unknown) {
     // A timeout is NOT a broken clock and must not be swallowed. This read runs
     // under whatever budget is left, which can be the 1ms floor, so on a loaded
