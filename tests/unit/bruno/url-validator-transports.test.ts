@@ -86,6 +86,22 @@ describe('the two new scheme classes do not behave alike', () => {
     expect(result.reason).toContain('empty hostname');
   });
 
+  it('refuses a leading zero even inside an allowlisted range', async () => {
+    const saved = process.env.BRUNO_SSRF_ALLOWLIST;
+    process.env.BRUNO_SSRF_ALLOWLIST = '12.0.0.0/8';
+    resetAllowlistCache();
+    const result = await validateUrl('grpc://012.0.0.1:50051', { allowedSchemes: ['grpc'] });
+    if (saved === undefined) delete process.env.BRUNO_SSRF_ALLOWLIST;
+    else process.env.BRUNO_SSRF_ALLOWLIST = saved;
+    resetAllowlistCache();
+    expect(result).toEqual({
+      valid: false,
+      reason:
+        'Blocked: IPv4 address with a leading zero or an octet above 255 (012.0.0.1); '
+        + 'write it in plain decimal',
+    });
+  });
+
   it('refuses an unparseable wss authority', async () => {
     const result = await validateUrl('wss://', { allowedSchemes: ['ws', 'wss'] });
     expect(result.valid).toBe(false);

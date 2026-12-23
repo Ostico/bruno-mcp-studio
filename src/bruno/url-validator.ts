@@ -32,6 +32,7 @@
 
 import { lookup } from 'node:dns/promises';
 import type { LookupAddress } from 'node:dns';
+import net from 'node:net';
 
 /**
  * Default ceiling on the SSRF pre-flight DNS lookup.
@@ -319,6 +320,19 @@ export async function validateUrl(
   }
 
   // 5. Resolve the target to concrete IP address(es).
+  //
+  // The parser rewrites an IPv4 address to its plain form for http and ws only.
+  // For any other scheme `012.0.0.1` arrives as written, and has two readings:
+  // 12.0.0.1 to the checks below, 10.0.0.1 to a system that takes the leading
+  // zero for octal. Refused before the allowlist sees it, for the same reason.
+  if (isIPv4(hostname) && !net.isIPv4(hostname)) {
+    return {
+      valid: false,
+      reason:
+        `Blocked: IPv4 address with a leading zero or an octet above 255 (${hostname}); `
+        + 'write it in plain decimal',
+    };
+  }
   let ips: string[];
   if (isIPv4(hostname) || isIPv6(hostname)) {
     ips = [hostname];
