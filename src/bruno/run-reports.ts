@@ -477,6 +477,7 @@ export function renderHtmlReport(
       ...group.results.map((request) => upstreamResult(request, index, collectionPath)),
       ...(group.missingRequests ?? []).map((missing) =>
         skippedResult(missing, index, `No request matched "${missing}"`)),
+      ...(group.error === undefined ? [] : [groupFailure(group, index, group.error)]),
     ];
     return { iterationIndex: index, results, summary: getRunnerSummary(results) };
   });
@@ -539,19 +540,36 @@ function upstreamResult(
   };
 }
 
-function skippedResult(name: string, iterationIndex: number, reason: string): UpstreamResult {
+/** An entry for something that never became a request, so it has none of its fields. */
+function placeholderResult(name: string, iterationIndex: number): UpstreamResult {
   return {
     iterationIndex,
     name,
     path: name,
     request: { method: '', url: '', headers: {}, data: null },
     response: { status: '', statusText: '', headers: {}, data: null, responseTime: 0 },
-    status: 'skipped',
-    skipped: true,
-    skipReason: reason,
+    status: null,
     error: null,
     testResults: [],
     runDuration: 0,
+  };
+}
+
+function skippedResult(name: string, iterationIndex: number, reason: string): UpstreamResult {
+  return {
+    ...placeholderResult(name, iterationIndex),
+    status: 'skipped',
+    skipped: true,
+    skipReason: reason,
+  };
+}
+
+/** Counted as one failure, as the run summary and the XML count it. */
+function groupFailure(group: GroupRunResult, iterationIndex: number, error: string): UpstreamResult {
+  return {
+    ...placeholderResult(group.name ?? `group ${group.index}`, iterationIndex),
+    status: 'error',
+    error,
   };
 }
 

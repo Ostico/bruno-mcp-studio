@@ -241,3 +241,24 @@ describe('a failing group does not stop the run', () => {
     expect(result.groups.find((g) => g.name === 'good')!.results).toHaveLength(1);
   });
 });
+
+describe('an environment file that is broken', () => {
+  it('fails its own group before any request, and no other group', async () => {
+    await writeFile(join(root, 'environments', 'bob.bru'), 'vars {\n  baseUrl: https://bob.test\n');
+
+    const result = await RequestExecutor.executeCollection(root, {
+      scriptRunner: TestRunner,
+      groups: [
+        { name: 'alice', requests: ['whoami.bru'], environment: 'alice' },
+        { name: 'bob', requests: ['whoami.bru'], environment: 'bob' },
+      ],
+    });
+
+    const bob = result.groups.find((g) => g.name === 'bob')!;
+    expect(bob.error).toContain('environments/bob.bru is not a valid .bru file');
+    expect(bob.results).toEqual([]);
+    expect(result.groups.find((g) => g.name === 'alice')!.results[0]!.status).toBe(200);
+    expect((global.fetch as jest.Mock).mock.calls.map(([url]) => url)).toEqual(['https://alice.test/me']);
+    expect(result.summary.failed).toBe(1);
+  });
+});

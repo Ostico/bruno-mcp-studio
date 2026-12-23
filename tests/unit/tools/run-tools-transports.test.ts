@@ -247,3 +247,9 @@ describe('the description agrees with the code', () => {
     expect(description).toMatch(/NOT the refusal sentinel/);
   });
 });
+
+describe('bail', () => {
+  it('is off unless asked for, as its description says', () => {
+    expect(inputSchema.bail!.parse(undefined)).toBe(false);
+  });
+});

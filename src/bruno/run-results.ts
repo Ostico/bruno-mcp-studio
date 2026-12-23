@@ -229,7 +229,8 @@ export interface RunReportFile {
 export interface BailInfo {
   /**
    * What kind of failure stopped it: `'request failure'` or `'test failure'`,
-   * upstream's own wording.
+   * upstream's own wording, or `'group failure'` for a group that could not run,
+   * for example because its environment did not load.
    *
    * Upstream distinguishes five kinds — it also names assertion, pre-request
    * test and post-response test failures separately. Those three cannot be
@@ -238,8 +239,8 @@ export interface BailInfo {
    * so the phase that registered a check is not recoverable from it. Reporting
    * a guessed phase would be worse than reporting the two that are certain.
    */
-  reason: 'request failure' | 'test failure';
-  /** The name of the request that failed. */
+  reason: 'request failure' | 'test failure' | 'group failure';
+  /** The name of the request that failed, or of the group: `group 0` when it has none. */
   at: string;
   /** Absolute path of that request's file, when the run discovered one. */
   path?: string;

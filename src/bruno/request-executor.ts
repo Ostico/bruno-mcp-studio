@@ -945,6 +945,10 @@ export class RequestExecutor {
       // open, which becomes this group's error.
       if (group.startAfter !== undefined) {
         await gates.waitFor(group.startAfter);
+        // The run may have stopped during the wait, and this group never started.
+        if (bail !== undefined) {
+          return skippedGroupResult(group);
+        }
       }
 
       const groupStart = Date.now();
@@ -1068,8 +1072,18 @@ export class RequestExecutor {
     // released — or told it never will be — whether that group finished, threw,
     // or never started because of its own gate.
     const runGroupTracked = async (group: ResolvedGroup): Promise<GroupRunResult> => {
+      const recordGroupBail = (): void => {
+        if (options?.bail === true && bail === undefined) {
+          bail = { reason: 'group failure', at: group.name ?? `group ${group.index}`, group: group.index };
+        }
+      };
       try {
-        return await runGroup(group);
+        const result = await runGroup(group);
+        if (result.error !== undefined) recordGroupBail();
+        return result;
+      } catch (reason) {
+        recordGroupBail();
+        throw reason;
       } finally {
         gates.recordGroupEnd(group);
       }
