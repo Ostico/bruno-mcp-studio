@@ -241,6 +241,9 @@ describe('Environment Loader', () => {
       it.each([
         ['a mapping', 'variables:\n  token: abc\n'],
         ['a string', 'variables: token\n'],
+        ['an empty string', 'variables: ""\n'],
+        ['a number', 'variables: 5\n'],
+        ['a boolean', 'variables: false\n'],
       ])('refuses variables written as %s', async (_label, content) => {
         await write('dev.yml', content);
         await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(/"variables" is not a list/);

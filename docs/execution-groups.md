@@ -267,11 +267,12 @@ The boundary that isolates state also isolates failure.
 - **A request that fails is a request result.** A non-2xx status, a connection error or a
   failing test is recorded on that request and the group continues (or, in a parallel group,
   never noticed).
-- **A group can fail as a whole.** A reference that cannot be resolved, or an error raised
-  while resolving membership, sets `error` on that group. It means a failure that preceded
+- **A group can fail as a whole.** A reference that cannot be resolved, an error raised
+  while resolving membership, or an environment that is missing or cannot be loaded, sets
+  `error` on that group. It means a failure that preceded
   every request in the group, so the group reports no request results — and only that group
   is affected. A bad path in one group does not stop the others from reporting what they
-  would have done.
+  would have done, unless the run sets `bail`.
 - **References that resolve to nothing are named.** Each unresolvable reference is listed in
   the group's `missingRequests`, rather than collapsed into a count.
 - **One crashed group cannot hide the rest.** Groups are settled individually, so a group

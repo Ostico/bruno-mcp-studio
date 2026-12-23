@@ -94,9 +94,9 @@ const RUN_COLLECTION_DESCRIPTION = [
     'second starts: that is the client\'s scheduling, typically seconds apart. One identity listening ' +
     'while another triggers must be ONE call with parallel groups.',
   'Every result carries the path of the request file it came from.',
-  'STOPPING EARLY: bail stops the run at the first request that fails or whose tests fail. Everything ' +
-    'after comes back skipped: true, skipReason "bail", counted in summary.skipped and in neither passed nor ' +
-    'failed; the run carries a bail object naming the reason, the request it stopped at and how many were ' +
+  'STOPPING EARLY: bail stops the run at the first request that fails or whose tests fail, or group ' +
+    'that cannot run. The rest comes back skipped: true, skipReason "bail", counted in summary.skipped and in neither passed nor ' +
+    'failed; the run carries a bail object naming the reason, where it stopped and how many were ' +
     'skipped. Nothing cancels a request in flight, so under parallel the ones already started still finish ' +
     'and are reported normally. One a script skipped or jumped over has skipReason "script".',
   'REPORT FILES: report also writes the run to disk — JUnit XML for CI, HTML for a person — at a path ' +

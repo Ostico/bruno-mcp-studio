@@ -277,6 +277,28 @@ describe('stopping at a group that could not run', () => {
     expect(result.summary).toMatchObject({ failed: 1, passed: 0, skipped: 2 });
   });
 
+  it('skips a group that was waiting when the run stopped', async () => {
+    // Its environment is missing too, but the run had already stopped: loading
+    // it would count a second failure for a group that was never to start.
+    setupFs(THREE_FILES);
+    mockFetch.mockRejectedValue(new Error('ECONNREFUSED'));
+
+    const result = await RequestExecutor.executeCollection('/c', {
+      bail: true,
+      parallel: true,
+      scriptRunner: runnerFailingOn(() => false),
+      groups: [
+        { name: 'first', requests: ['Login.yml'] },
+        { name: 'late', requests: ['Second.yml'], environment: 'gone', startAfter: { group: 'first' } },
+      ],
+    });
+
+    expect(result.bail).toMatchObject({ reason: 'request failure', at: 'Login', skipped: 1 });
+    expect(result.groups[1]?.error).toBeUndefined();
+    expect(result.groups[1]?.results).toMatchObject([{ skipped: true, skipReason: 'bail' }]);
+    expect(result.summary).toMatchObject({ failed: 1, skipped: 1 });
+  });
+
   it('names a group without a name by its index', async () => {
     setupFs(THREE_FILES);
 

@@ -144,7 +144,11 @@ export async function loadEnvironment(
   }
   const { variables } = parsed as Partial<EnvFile>;
   // Bruno reads `variables: {}` as none too.
-  if (!variables || Object.keys(variables).length === 0) {
+  if (
+    variables === undefined
+    || variables === null
+    || (typeof variables === 'object' && Object.keys(variables).length === 0)
+  ) {
     return new Map();
   }
   if (!Array.isArray(variables)) {

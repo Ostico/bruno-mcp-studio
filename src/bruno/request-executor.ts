@@ -945,6 +945,10 @@ export class RequestExecutor {
       // open, which becomes this group's error.
       if (group.startAfter !== undefined) {
         await gates.waitFor(group.startAfter);
+        // The run may have stopped during the wait, and this group never started.
+        if (bail !== undefined) {
+          return skippedGroupResult(group);
+        }
       }
 
       const groupStart = Date.now();
