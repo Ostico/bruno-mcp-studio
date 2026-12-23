@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'path';
-import { parse as parseYaml } from 'yaml';
+import { parse as parseYaml, type YAMLParseError } from 'yaml';
 import type { EnvFile, EnvVariable } from './types.js';
 import { parseBruEnvironmentRaw } from './bru-parser.js';
+import { describeParseFailure } from './parse-failure.js';
 import { expandDynamicVariables, isDynamicVariable } from './dynamic-variables.js';
 
 /**
@@ -62,36 +63,95 @@ export function assertPlainEnvironmentName(envName: string): void {
   }
 }
 
+/**
+ * An environment file that is there but gives no variables it can vouch for.
+ *
+ * Thrown rather than read as an empty environment: every `{{token}}` would then
+ * go out as those literal characters, which is a run against the wrong inputs
+ * that looks like one against the right ones.
+ */
+function environmentFailure(envName: string, file: string, reason: string): Error {
+  return new Error(
+    `Environment "${envName}" could not be loaded: environments/${file} ${reason}. `
+      + 'No request was sent with it, because its variables would have gone out as literal {{name}} text.',
+  );
+}
+
+/**
+ * The file's text, or undefined when there is no such file. ENOTDIR is absence
+ * too: the path runs through something that is not a directory.
+ */
+async function readEnvironmentFile(
+  collectionPath: string,
+  envName: string,
+  file: string,
+): Promise<string | undefined> {
+  try {
+    return await readFile(join(collectionPath, 'environments', file), 'utf-8');
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') return undefined;
+    throw environmentFailure(envName, file, `could not be read (${code ?? 'unknown error'})`);
+  }
+}
+
+/**
+ * Where a YAML error is, without its message.
+ *
+ * The message can repeat the source: `*secret` is reported as an unresolved
+ * alias by name, `|secret` as a bad block header in full. In this file those are
+ * credentials.
+ */
+function yamlErrorPosition(error: unknown): string {
+  const { code, linePos } = error as Partial<YAMLParseError>;
+  const start = linePos?.[0];
+  return start === undefined ? '' : ` (${code} at line ${start.line}, column ${start.col})`;
+}
+
+/**
+ * The variables of one environment. An environment with no file has none; a file
+ * that cannot be read or parsed is an error.
+ */
 export async function loadEnvironment(
   collectionPath: string,
   envName: string,
 ): Promise<Map<string, string>> {
   assertPlainEnvironmentName(envName);
-  const envFilePath = join(collectionPath, 'environments', `${envName}.yml`);
-
-  let content: string;
-  try {
-    content = await readFile(envFilePath, 'utf-8');
-  } catch {
-    // No YAML environment — fall back to a native Bruno `.bru` environment file
-    //. Native collections store environments as `.bru`, not `.yml`.
+  const file = `${envName}.yml`;
+  const content = await readEnvironmentFile(collectionPath, envName, file);
+  if (content === undefined) {
+    // A `.bru` collection keeps its environments as `.bru` files.
     return loadBruEnvironment(collectionPath, envName);
   }
 
-  let parsed: EnvFile;
+  let parsed: unknown;
   try {
-    parsed = parseYaml(content) as EnvFile;
-  } catch {
-    return new Map();
+    // At its default level the library prints a warning with the source line in
+    // it, and here that line can hold a credential.
+    parsed = parseYaml(content, { logLevel: 'error' });
+  } catch (error) {
+    throw environmentFailure(envName, file, `is not valid YAML${yamlErrorPosition(error)}`);
   }
 
-  if (!parsed || !Array.isArray(parsed.variables)) {
+  // An empty file, or one that names no variables, is an environment without any.
+  if (parsed === null) {
     return new Map();
+  }
+  if (typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw environmentFailure(envName, file, 'does not hold an environment');
+  }
+  const { variables } = parsed as Partial<EnvFile>;
+  // Bruno reads `variables: {}` as none too.
+  if (!variables || Object.keys(variables).length === 0) {
+    return new Map();
+  }
+  if (!Array.isArray(variables)) {
+    throw environmentFailure(envName, file, 'cannot be used: its "variables" is not a list');
   }
 
   const vars = new Map<string, string>();
 
-  for (const entry of parsed.variables) {
+  for (const entry of variables) {
     if (!entry || typeof entry.name !== 'string') {
       continue;
     }
@@ -126,20 +186,21 @@ async function loadBruEnvironment(
   collectionPath: string,
   envName: string,
 ): Promise<Map<string, string>> {
-  const bruFilePath = join(collectionPath, 'environments', `${envName}.bru`);
-
-  let content: string;
-  try {
-    content = await readFile(bruFilePath, 'utf-8');
-  } catch {
+  const file = `${envName}.bru`;
+  const content = await readEnvironmentFile(collectionPath, envName, file);
+  if (content === undefined) {
     return new Map();
   }
 
-  let variables;
+  let variables: EnvVariable[];
   try {
     variables = parseBruEnvironmentRaw(content);
-  } catch {
-    return new Map();
+  } catch (error) {
+    // Safe to quote here: what is kept is a position and the tokens the grammar
+    // expected, never the source.
+    const { message } = describeParseFailure(file, error);
+    const position = message.replace('Failed to parse .bru environment: ', '');
+    throw environmentFailure(envName, file, `is not a valid .bru file (${position})`);
   }
 
   const vars = new Map<string, string>();

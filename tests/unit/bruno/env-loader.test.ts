@@ -198,15 +198,89 @@ describe('Environment Loader', () => {
       expect(vars.get('with-value')).toBe('hello');
     });
 
-    it('should return an empty map when the YAML content is malformed and cannot be parsed', async () => {
-      const envDir = join(tempDir, 'environments');
-      await fs.mkdir(envDir, { recursive: true });
-      // Unterminated double-quoted scalar — the YAML parser throws on this.
-      await fs.writeFile(join(envDir, 'broken.yml'), 'name: "unterminated\nvariables: []\n');
+    describe('a file that is there but cannot be used', () => {
+      const write = async (file: string, content: string) => {
+        const envDir = join(tempDir, 'environments');
+        await fs.mkdir(envDir, { recursive: true });
+        await fs.writeFile(join(envDir, file), content);
+      };
 
-      const vars = await loadEnvironment(tempDir, 'broken');
-      expect(vars).toBeInstanceOf(Map);
-      expect(vars.size).toBe(0);
+      it('refuses malformed YAML, naming the file and the position', async () => {
+        await write('broken.yml', 'variables:\n  - name: token\n    value: "abc" def\n');
+
+        await expect(loadEnvironment(tempDir, 'broken')).rejects.toThrow(
+          'Environment "broken" could not be loaded: environments/broken.yml is not valid YAML '
+            + '(UNEXPECTED_TOKEN at line 3, column 18)',
+        );
+      });
+
+      // The library puts part of the source in its message for both of these.
+      it.each([
+        ['an alias', '*hunter2', 'is not valid YAML'],
+        ['a block header', '|hunter2', 'is not valid YAML (UNEXPECTED_TOKEN at line 3, column 13)'],
+      ])('does not repeat a value read as %s', async (_label, value, expected) => {
+        await write('broken.yml', `variables:\n  - name: password\n    value: ${value}\n`);
+
+        const error = await loadEnvironment(tempDir, 'broken').catch((e: Error) => e);
+        expect((error as Error).message).toContain(expected);
+        expect((error as Error).message).not.toContain('hunter2');
+      });
+
+      it('prints no line of the file as a warning', async () => {
+        const warn = jest.spyOn(process, 'emitWarning').mockImplementation(() => {});
+        try {
+          await write('dev.yml', 'variables:\n  - name: password\n    value: !hunter2 x\n');
+          expect((await loadEnvironment(tempDir, 'dev')).get('password')).toBe('x');
+          expect(warn).not.toHaveBeenCalled();
+        } finally {
+          warn.mockRestore();
+        }
+      });
+
+      it.each([
+        ['a mapping', 'variables:\n  token: abc\n'],
+        ['a string', 'variables: token\n'],
+      ])('refuses variables written as %s', async (_label, content) => {
+        await write('dev.yml', content);
+        await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(/"variables" is not a list/);
+      });
+
+      it.each([
+        ['a list', '- name: token\n  value: abc\n'],
+        ['plain text', 'token=abc\n'],
+      ])('refuses a file that holds %s', async (_label, content) => {
+        await write('dev.yml', content);
+        await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(/does not hold an environment/);
+      });
+
+      it.each([
+        ['an empty file', ''],
+        ['a null list', 'name: dev\nvariables:\n'],
+        ['an empty mapping', 'variables: {}\n'],
+      ])('reads %s as no variables', async (_label, content) => {
+        await write('dev.yml', content);
+        expect((await loadEnvironment(tempDir, 'dev')).size).toBe(0);
+      });
+
+      // A directory in place of the file fails to read with a code that is not
+      // "absent", on every system and for every user.
+      it.each(['yml', 'bru'])('refuses a .%s file it cannot read', async (ext) => {
+        await fs.mkdir(join(tempDir, 'environments', `dev.${ext}`), { recursive: true });
+        await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(
+          `Environment "dev" could not be loaded: environments/dev.${ext} could not be read (EISDIR)`,
+        );
+      });
+
+      it('does not fall back to the .bru file when the .yml cannot be read', async () => {
+        await write('dev.bru', 'vars {\n  token: abc\n}\n');
+        await fs.mkdir(join(tempDir, 'environments', 'dev.yml'));
+        await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(/dev\.yml could not be read/);
+      });
+
+      it('reads a path that runs through a file as an absent environment', async () => {
+        await fs.writeFile(join(tempDir, 'environments'), '');
+        expect((await loadEnvironment(tempDir, 'dev')).size).toBe(0);
+      });
     });
 
     it('should skip entries that are null or lack a string name', async () => {
@@ -309,14 +383,16 @@ describe('Environment Loader', () => {
       expect(vars.has('bru_only')).toBe(false);
     });
 
-    it('should return an empty map when a .bru environment is malformed', async () => {
+    it('refuses a malformed .bru file, naming the position and no value', async () => {
       const envDir = join(tempDir, 'environments');
       await fs.mkdir(envDir, { recursive: true });
-      await fs.writeFile(join(envDir, 'broken.bru'), 'vars {{{{ invalid');
+      await fs.writeFile(join(envDir, 'broken.bru'), 'vars {\n  password: hunter2\n');
 
-      const vars = await loadEnvironment(tempDir, 'broken');
-      expect(vars).toBeInstanceOf(Map);
-      expect(vars.size).toBe(0);
+      const error = await loadEnvironment(tempDir, 'broken').catch((e: Error) => e);
+      expect((error as Error).message).toMatch(
+        /^Environment "broken" could not be loaded: environments\/broken\.bru is not a valid \.bru file \(Line \d+, col \d+/,
+      );
+      expect((error as Error).message).not.toContain('hunter2');
     });
   });
 
