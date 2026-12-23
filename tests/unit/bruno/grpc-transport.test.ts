@@ -14,12 +14,17 @@ import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { executeGrpcRequest } from '../../../src/bruno/grpc-transport.js';
+import { lookup } from 'node:dns/promises';
 import { resetAllowlistCache } from '../../../src/bruno/url-validator.js';
 import type { YamlRequest } from '../../../src/bruno/types.js';
+
+jest.mock('node:dns/promises', () => ({ lookup: jest.fn() }));
+const mockedLookup = lookup as unknown as jest.Mock;
 
 const clientCalls: Array<{ address: string; credentials: unknown; options: Record<string, unknown> }> = [];
 const createSsl = jest.fn(() => ({ kind: 'ssl' }));
 const createInsecure = jest.fn(() => ({ kind: 'insecure' }));
+const registerResolver = jest.fn();
 
 class FakeMetadata {
   private readonly map: Record<string, string> = {};
@@ -69,6 +74,7 @@ jest.mock('@grpc/grpc-js', () => {
     Metadata: FakeMetadata,
     credentials: { createSsl, createInsecure },
     status: { OK: 0, UNKNOWN: 2, DEADLINE_EXCEEDED: 4 },
+    experimental: { registerResolver },
   };
 });
 
@@ -241,19 +247,15 @@ describe('the authority survives address pinning', () => {
   it('sets default_authority when an address is dialled in place of the name', async () => {
     await call('grpc://93.184.216.34:50051');
     expect(clientCalls[0].options['grpc.default_authority']).toBe('93.184.216.34:50051');
-    expect(clientCalls[0].options['grpc.node.lookup']).toBeDefined();
   });
 
   // An allowlisted host is never resolved here — the operator vouched for the
   // name, not for an address — so there is nothing being substituted and nothing
   // to restore.
-  it('omits default_authority and the pinned lookup when nothing was pinned', async () => {
+  it('dials the name, with no authority of its own, when nothing was pinned', async () => {
     await call('grpc://vouched.test:50051');
     expect(clientCalls[0].options['grpc.default_authority']).toBeUndefined();
-    // An empty pinned lookup fails closed with ENOTFOUND, which would read as a
-    // DNS failure — so on this path there must be no lookup at all rather than an
-    // empty one.
-    expect(clientCalls[0].options['grpc.node.lookup']).toBeUndefined();
+    expect(clientCalls[0].address).toBe('vouched.test:50051');
   });
 
   it('overrides the TLS name only when an address was actually pinned', async () => {
@@ -300,8 +302,39 @@ describe('the target that was validated is the target that is dialled', () => {
     // No scheme at all: a bare host:port is a common way to write a gRPC target,
     // and re-parsing the raw string would mean checking one thing and dialling
     // another.
+    registerResolver.mockClear();
     await call('93.184.216.34:50051');
-    expect(clientCalls[0].address).toBe('93.184.216.34:50051');
+    expect(clientCalls[0].address).toBe('checked:93.184.216.34:50051');
+    // Without its resolver the scheme means nothing to grpc-js.
+    expect(registerResolver).toHaveBeenCalledWith('checked', expect.any(Function));
+  });
+
+  // Given the name, grpc-js looks it up again when it connects, and the second
+  // answer is one nobody checked.
+  it.each([
+    ['one address', 'grpc://api.test:50051', ['93.184.216.34'], 'checked:93.184.216.34:50051'],
+    [
+      'every address, of both families, in the order they came',
+      'grpc://api.test:50051',
+      ['2606:2800:220:1::1', '93.184.216.34', '104.18.32.7'],
+      'checked:[2606:2800:220:1::1]:50051,93.184.216.34:50051,104.18.32.7:50051',
+    ],
+    ['no port, which is 443', 'grpc://api.test', ['93.184.216.34'], 'checked:93.184.216.34:443'],
+    ['an IPv6 address written in the target', 'grpc://[2606:2800:220:1::1]:50051', [], 'checked:[2606:2800:220:1::1]:50051'],
+  ])('dials the addresses that were checked: %s', async (_label, url, resolved, dialled) => {
+    mockedLookup.mockResolvedValueOnce(resolved.map((address) => ({ address })));
+    await call(url);
+    mockedLookup.mockReset();
+    expect(clientCalls[0].address).toBe(dialled);
+    expect(clientCalls[0].options['grpc.default_authority']).toBe(url.replace('grpc://', ''));
+  });
+
+  // The parser of a grpc:// URL leaves these as they are, and the system reads
+  // a leading zero as octal: 012.0.0.1 is 10.0.0.1 there, 12.0.0.1 here.
+  it.each(['012.0.0.1', '010.1.2.3', '93.184.216.034'])('refuses %s, which has two readings', async (host) => {
+    const result = await call(`grpc://${host}:50051`);
+    expect(result.error).toContain(`leading zero or an octet above 255 (${host}); write it in plain decimal`);
+    expect(clientCalls).toHaveLength(0);
   });
 });
 
@@ -386,6 +419,6 @@ describe('variables are substituted into the target and the message', () => {
       collectionRoot: root,
       timeoutMs: 5000,
     });
-    expect(clientCalls[0].address).toBe('127.0.0.1:50051');
+    expect(clientCalls[0].address).toBe('checked:127.0.0.1:50051');
   });
 });

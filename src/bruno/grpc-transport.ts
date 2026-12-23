@@ -31,7 +31,8 @@
  */
 import { realpath } from 'node:fs/promises';
 import { validateUrl, ssrfRemediation } from './url-validator.js';
-import { gateTls, pinnedLookup } from './transport-trust.js';
+import { checkedTarget, registerCheckedAddresses } from './grpc-checked-addresses.js';
+import { gateTls } from './transport-trust.js';
 import { assertProtoImportsConfined, confineProtoPath, ProtoPathError } from './proto-path.js';
 import { redactMetadata } from './transport-redaction.js';
 import { applyAuth } from './auth-apply.js';
@@ -291,6 +292,7 @@ export async function executeGrpcRequest(
     import('@grpc/grpc-js'),
     import('@grpc/proto-loader'),
   ]);
+  registerCheckedAddresses(grpc);
 
   let packageDefinition: Awaited<ReturnType<typeof protoLoader.load>>;
   try {
@@ -400,18 +402,12 @@ export async function executeGrpcRequest(
     if (useTls) {
       options['grpc.ssl_target_name_override'] = checked.hostname;
     }
-    options['grpc.dns_resolver'] = 'native';
   }
 
   const client = new grpc.Client(
-    checked.host,
+    addresses.length > 0 ? checkedTarget(addresses, checked.port) : checked.host,
     credentials,
-    // The pinned lookup closes the window between validation and connect. Omitted
-    // when nothing was pinned: an empty list fails closed with ENOTFOUND, which
-    // would read as a DNS failure on the allowlisted-hostname path.
-    addresses.length > 0
-      ? { ...options, 'grpc.node.lookup': pinnedLookup(addresses) }
-      : options,
+    options,
   );
 
   const metadataRecord = transportHeaders(buildMetadata(request, subst), headers, metadataChanges);

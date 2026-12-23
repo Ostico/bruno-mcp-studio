@@ -13,6 +13,7 @@
  * suite. That path is also the one where validation returns no addresses to pin,
  * which is exactly when `ssl_target_name_override` must be absent.
  */
+import { lookup } from 'node:dns/promises';
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -22,6 +23,12 @@ import { createServer, type Server as HttpServer } from 'node:http';
 import { RequestExecutor } from '../../src/bruno/request-executor.js';
 import { TestRunner } from '../../src/bruno/test-runner.js';
 import { resetAllowlistCache } from '../../src/bruno/url-validator.js';
+
+jest.mock('node:dns/promises', () => {
+  const actual = jest.requireActual('node:dns/promises');
+  return { ...actual, lookup: jest.fn(actual.lookup) };
+});
+const checkLookup = lookup as unknown as jest.Mock;
 
 const PROTO = `syntax = "proto3";
 package echo;
@@ -383,4 +390,33 @@ describe('a gRPC call is verified, not assumed', () => {
     // The field that used to be the only signal that nothing was checked.
     expect(summary.requestsWithoutTests).toBe(0);
   }, 15000);
+});
+
+describe('a name is looked up once, by the check', () => {
+  // `.invalid` never resolves (RFC 2606), so a call that asked the system for
+  // the address again could not reach the server.
+  // The server listens on IPv4 only, as many do on a machine whose `localhost`
+  // is ::1 first: the call has to go on to the other family.
+  it.each([
+    ['the only address', ['127.0.0.1']],
+    ['the second address, of the other family', ['::1', '127.0.0.1']],
+  ])('reaches the server at %s the check saw', async (_label, resolved) => {
+    const saved = process.env.BRUNO_SSRF_ALLOWLIST;
+    process.env.BRUNO_SSRF_ALLOWLIST = '127.0.0.0/8,::1/128';
+    resetAllowlistCache();
+    checkLookup.mockClear();
+    checkLookup.mockResolvedValueOnce(resolved.map((address) => ({ address })));
+    try {
+      const root = await collection({
+        'brusay.bru': bruSay(started.port).replace('127.0.0.1', 'echo.invalid'),
+      });
+      const [result] = await run(root);
+      expect(result.error).toBeUndefined();
+      expect(result.response_body).toContain('echo:hi');
+      expect(checkLookup).toHaveBeenCalledTimes(1);
+    } finally {
+      process.env.BRUNO_SSRF_ALLOWLIST = saved;
+      resetAllowlistCache();
+    }
+  });
 });
