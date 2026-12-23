@@ -62,7 +62,7 @@ The files are Bruno's, and what this server implements is meant to behave as it 
 ### Known limits
 
 - **Auth:** AWS Signature v4, NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused.
-- **Script API:** the calls listed under [Scripts](#scripts) are the ones available. Others, such as `require()` or `bru.sendRequest`, are not.
+- **Script API:** the calls listed under [Scripts](#scripts) are the ones available. Others, such as `bru.sendRequest`, are not, and `require()` offers `crypto-js` and `tv4` only.
 - **Workspace global environments** are not read.
 - **The shell's environment** is not exposed as `{{process.env.NAME}}`. Only the collection's `.env` file is.
 
@@ -557,7 +557,7 @@ Scripts run in a V8 context inside a forked process (see [Security](#security)).
 | API | Notes |
 |---|---|
 | `test(name, fn)` | Wraps assertions. **Required for one to be reported** |
-| `expect(v)` | Chai-style: `.to.equal`, `.to.deep.equal`/`.eql`, `.include`/`.contain`, `.deep.include`, `.match`, `.have.property`/`.lengthOf`/`.keys`, `.be.above`/`.below`/`.least`/`.most`/`.oneOf`, `.throw`, and `.to.not.*` for any of them |
+| `expect(v)` | Chai-style: `.to.equal`, `.to.deep.equal`/`.eql`, `.include`/`.contain`, `.deep.include`, `.match`, `.have.property`/`.lengthOf`, `.be.above`/`.below`/`.least`/`.most`/`.oneOf`, and `.to.not.*` for any of them |
 | `res.getStatus()` `res.getStatusText()` | |
 | `res.getHeader(name)` `res.getHeaders()` | Header lookup is case-insensitive |
 | `res.getSetCookies()` | Cookies the response set |
@@ -589,6 +589,20 @@ Scripts run in a V8 context inside a forked process (see [Security](#security)).
 | `bru.getTestResults()` | After the response: `{ summary, results }` of the `test()` calls so far |
 | `bru.sleep(ms)` | Also `setTimeout`/`setInterval` and their `clear*` |
 | `atob(s)` `btoa(s)` | base64. Enough to read a JWT payload without a second request |
+| `require("crypto-js")` | Hashes, HMAC signatures and AES. See the example below |
+| `require("tv4")` | Checks a value against a JSON Schema, draft 4: `tv4.validate(res.getBody(), schema)`, then `tv4.error` |
+
+`require` knows these two libraries and nothing else: no Node module, no file of the collection and no other package. Signing a request, for an API that wants an HMAC of its body:
+
+```js
+// pre-request
+const CryptoJS = require("crypto-js");
+const body = bru.interpolate(req.getBody({ raw: true }));
+req.setBody(body);
+req.setHeader("X-Signature", CryptoJS.HmacSHA256(body, bru.getVar("webhookSecret")).toString());
+```
+
+`setBody` with the same text matters: after a script that sets a variable the request is built again, and a `{{$guid}}` in it would get a new value the signature does not cover. In Bruno `req.getBody()` gives an object for a JSON body, so ask for `raw`, which works in both.
 
 No script changes a file. Variables written by `setEnvVar` and `setCollectionVar` keep their layer, so a folder, request or data row variable of the same name still wins over them, and `bru.setVar` wins over all. Folder and request variables are read-only. A value built from another, such as `https://{{host}}`, is worked out before the script starts: after `bru.setVar("host", …)` the request gets the new value, while `bru.getVar` in the same script still returns the old one.
 

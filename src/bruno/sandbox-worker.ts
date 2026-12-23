@@ -27,6 +27,7 @@ import { sandboxGeneratorsLib } from './sandbox-generators.js';
 import { buildReqScript, extractReqMutations } from './sandbox-req-lib.js';
 import { SANDBOX_CLOCK_LIB, runScriptWithClock } from './sandbox-clock.js';
 import { sandboxQueryLib } from './sandbox-query.js';
+import { sandboxRequireLib } from './sandbox-require.js';
 
 export type { TestResult, ScriptResult, PreRequestScriptResult } from './types.js';
 // Re-exported so importers that reach for these through the sandbox keep their
@@ -351,6 +352,8 @@ export function runPreRequestJob(
           '\n' +
           sandboxGeneratorsLib([script]) +
           '\n' +
+          sandboxRequireLib([script]) +
+          '\n' +
           // After the bru lib, which it extends with bru.sleep, and before the
           // user script, which may await it.
           SANDBOX_CLOCK_LIB +
@@ -497,6 +500,7 @@ export function runTestJob(
       planAssertion(assertion, variables),
     );
     const varPlans = postResponseVars ?? [];
+    const sources = [script, ...varPlans.map((v) => v.value), ...plans.map((p) => p.expression)];
     const hasScript = Boolean(script) && script.trim().length > 0;
     // Declared assertions and post-response vars are each work of their own: a
     // request with either and no script must still reach the sandbox, or they are
@@ -522,7 +526,9 @@ export function runTestJob(
       const preludeScript = new vm.Script(
         SANDBOX_BRU_LIB +
           '\n' +
-          sandboxGeneratorsLib([script, ...varPlans.map((v) => v.value), ...plans.map((p) => p.expression)]) +
+          sandboxGeneratorsLib(sources) +
+          '\n' +
+          sandboxRequireLib(sources) +
           '\n' +
           SANDBOX_CLOCK_LIB +
           '\n' +
