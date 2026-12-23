@@ -19,6 +19,11 @@ const SECRET_QUERY_PARAMS = new Set([
   'auth', 'authorization', 'sig', 'signature', 'session', 'sessionid',
 ]);
 
+/** A value nothing was filled into. */
+const PLACEHOLDER = /^\{\{[^{}]*\}\}$/;
+
+const WITH_SCHEME = /^\s*[a-z][a-z0-9+.-]*:\/\//i;
+
 /**
  * Redact secrets from a URL before it is returned to the caller or embedded in
  * an error message. A query api-key or userinfo
@@ -26,8 +31,12 @@ const SECRET_QUERY_PARAMS = new Set([
  * over the MCP boundary. Userinfo is always stripped; the values of known
  * secret-bearing query parameters are masked. When there is nothing sensitive
  * the input is returned byte-for-byte (so ordinary reported URLs are unchanged),
- * and a URL that cannot be parsed is returned as-is (it already passed SSRF
- * validation, which parses it).
+ * and so is a value that is only a `{{placeholder}}`, which names a variable
+ * instead of repeating one.
+ *
+ * A URL that does not parse is masked as text. Those are the ones a refusal
+ * reports: a variable left without a value, or a password with a `/` in it, is
+ * what makes the parser give up, with the other secrets already filled in.
  *
  * `extraSecretNames` are additional parameter names to mask, matched
  * case-insensitively like the built-in set. An api-key auth block names its own
@@ -36,17 +45,22 @@ const SECRET_QUERY_PARAMS = new Set([
  * secret the redactor cannot see.
  */
 export function redactUrl(raw: string, extraSecretNames?: readonly string[]): string {
-  let u: URL;
-  try {
-    u = new URL(raw);
-  } catch {
-    return raw;
-  }
   const extra = new Set((extraSecretNames ?? []).map(n => n.toLowerCase()));
-  const secretNames = [...u.searchParams.keys()].filter(n => {
-    const lower = n.toLowerCase();
-    return SECRET_QUERY_PARAMS.has(lower) || extra.has(lower);
-  });
+  const isSecret = (name: string, value: string): boolean => {
+    const lower = name.toLowerCase();
+    return (SECRET_QUERY_PARAMS.has(lower) || extra.has(lower)) && !PLACEHOLDER.test(value);
+  };
+
+  let u = parseUrl(raw);
+  let assumed = '';
+  // Without a scheme, `user:password@host` parses as a scheme named `user`.
+  if (!u?.host && !WITH_SCHEME.test(raw)) {
+    assumed = 'none://';
+    u = parseUrl(assumed + raw.trim());
+  }
+  if (!u?.host) return redactText(raw, isSecret);
+
+  const secretNames = [...u.searchParams].filter(([n, v]) => isSecret(n, v)).map(([n]) => n);
   if (!u.username && !u.password && secretNames.length === 0) {
     return raw;
   }
@@ -55,7 +69,36 @@ export function redactUrl(raw: string, extraSecretNames?: readonly string[]): st
   for (const name of secretNames) {
     u.searchParams.set(name, 'REDACTED');
   }
-  return u.toString();
+  return u.toString().slice(assumed.length);
+}
+
+function parseUrl(text: string): URL | undefined {
+  try {
+    return new URL(text);
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Mask a URL the parser refuses.
+ *
+ * Everything up to the last `@` goes, because a password can hold the `/`, `?` or
+ * `#` that would end the authority. It stays when what comes before is a host with
+ * no port, or with a port still waiting for its variable: then the `@` belongs to
+ * the path, and the text shows which variable has no value.
+ */
+function redactText(raw: string, isSecret: (name: string, value: string) => boolean): string {
+  const scheme = WITH_SCHEME.exec(raw)?.[0] ?? '';
+  let rest = raw.slice(scheme.length);
+  const authority = rest.split(/[/?#]/, 1)[0]!;
+  if (!/^[^:@]*(:\{\{[^{}]*\}\})?$/.test(authority)) {
+    rest = rest.slice(rest.lastIndexOf('@') + 1);
+  }
+  return scheme + rest.replace(/([?&])([^=&#]*)=([^&#]*)/g, (pair, mark: string, name: string, value: string) => {
+    const [decoded] = [...new URLSearchParams(`${name}=`).keys()];
+    return isSecret(decoded ?? '', value) ? `${mark}${name}=REDACTED` : pair;
+  });
 }
 
 /**

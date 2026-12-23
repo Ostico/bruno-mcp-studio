@@ -29,7 +29,8 @@ const registerResolver = jest.fn();
 class FakeMetadata {
   private readonly map: Record<string, string> = {};
   set(name: string, value: string) {
-    // The real one quotes the value it refuses.
+    // The real one quotes the value it refuses, and only the name of a bad name.
+    if (name.includes(' ')) throw new Error(`Metadata key "${name}" contains illegal characters`);
     if (/[^\x20-\x7e]/.test(value)) throw new Error(`Metadata string value "${value}" contains illegal characters`);
     this.map[name] = value;
   }
@@ -368,9 +369,20 @@ describe('what is refused before any channel is built', () => {
     const result = await call('grpc://127.0.0.1:50051', {
       metadata: [{ name: 'x-fine', value: 'ok' }, { name: 'authorization', value: 'Bearer SUPERSECRET\nx' }],
     });
-    expect(result.error).toContain('metadata entry "authorization"');
+    expect(result.error).toBe(
+      'The gRPC metadata entry "authorization" cannot be sent: '
+        + 'its value holds a line break or another character that is not allowed',
+    );
     expect(result.url).toBe('grpc://127.0.0.1:50051');
     expect(JSON.stringify(result)).not.toContain('SUPERSECRET');
+    expect(clientCalls).toHaveLength(0);
+  });
+
+  it('gives the reason of the library for a name it refuses', async () => {
+    const result = await call('grpc://127.0.0.1:50051', { metadata: [{ name: 'bad name', value: 'SUPERSECRET' }] });
+    expect(result.error).toBe(
+      'The gRPC metadata entry "bad name" cannot be sent: Metadata key "bad name" contains illegal characters',
+    );
     expect(clientCalls).toHaveLength(0);
   });
 

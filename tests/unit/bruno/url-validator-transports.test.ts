@@ -25,6 +25,11 @@ describe('the HTTP gate is unchanged', () => {
     expect(result.reason).toContain('Blocked scheme: grpc');
   });
 
+  it('does not repeat what may be a user name as the scheme', async () => {
+    const result = await validateUrl('supersecret:x@api.example.com');
+    expect(result.reason).toBe('Blocked scheme, or none given. Only http and https are allowed');
+  });
+
   it('still refuses ws:// when no scheme set is supplied', async () => {
     expect((await validateUrl('ws://127.0.0.1:8080')).valid).toBe(false);
   });

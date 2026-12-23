@@ -110,6 +110,30 @@ function refuse(
 }
 
 /**
+ * Set one metadata entry, or say why the library refuses it.
+ *
+ * Its message for a value quotes the value, which can be a credential. The one for
+ * a name does not, so an empty value is tried first and that message is kept.
+ */
+function setMetadata(
+  metadata: { set(name: string, value: string): void },
+  name: string,
+  value: string,
+): string | undefined {
+  try {
+    metadata.set(name, '');
+  } catch (error) {
+    return String(error instanceof Error ? error.message : error);
+  }
+  try {
+    metadata.set(name, value);
+  } catch {
+    return 'its value holds a line break or another character that is not allowed';
+  }
+  return undefined;
+}
+
+/**
  * Split `/pkg.Svc/Method` into the service path and the method name.
  *
  * Returned rather than thrown so the caller can refuse with the request's own
@@ -408,17 +432,9 @@ export async function executeGrpcRequest(
   const metadataRecord = transportHeaders(buildMetadata(request, subst), headers, metadataChanges);
   const metadata = new grpc.Metadata();
   for (const [name, value] of Object.entries(metadataRecord)) {
-    try {
-      metadata.set(name, value);
-    } catch {
-      // The library's own message quotes the value, which can be a credential.
-      return refuse(
-        request,
-        target,
-        `The gRPC metadata entry "${name}" cannot be sent: its name or value holds a line break or `
-          + 'another character that is not allowed, or its name ends with "-bin", which takes binary values only',
-        warnings,
-      );
+    const fault = setMetadata(metadata, name, value);
+    if (fault !== undefined) {
+      return refuse(request, target, `The gRPC metadata entry "${name}" cannot be sent: ${fault}`, warnings);
     }
   }
 

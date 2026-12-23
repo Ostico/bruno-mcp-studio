@@ -11,6 +11,7 @@ import * as fs from 'node:fs/promises';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
 import { checkedFetch } from '../../../src/bruno/checked-fetch';
 import { describeJsonParseFailure } from '../../../src/bruno/json-body';
+import { crashedRequestResult, skippedRequestResult } from '../../../src/bruno/run-result-builders';
 
 jest.mock('node:fs/promises');
 const mockedFs = jest.mocked(fs);
@@ -100,8 +101,15 @@ describe('a header value that cannot be sent', () => {
   it('leaves the error of an invalid name as it is', () => {
     const send = checkedFetch(mockFetch as unknown as typeof fetch);
 
-    expect(() => send('https://api.example.com', { headers: { 'bad name': SECRET } }))
-      .toThrow(/"bad name" is an invalid header name/);
+    return expect(send('https://api.example.com', { headers: { 'bad name': SECRET } }))
+      .rejects.toThrow(/"bad name" is an invalid header name/);
+  });
+
+  it('leaves a URL that does not parse to fetch', async () => {
+    const send = checkedFetch(mockFetch as unknown as typeof fetch);
+    await send('not a url', { headers: {} });
+
+    expect(mockFetch).toHaveBeenCalledWith('not a url', { headers: {} });
   });
 });
 
@@ -114,7 +122,11 @@ describe('a URL with a user name or password in it', () => {
     mockFetch.mockImplementation(realFetch);
   });
 
-  it.each(['https://u:{{token}}@api.example.com/r', 'https://{{token}}@api.example.com/r'])(
+  it.each([
+    'https://u:{{token}}@api.example.com/r',
+    'https://{{token}}@api.example.com/r',
+    'https://:{{token}}@api.example.com/r',
+  ])(
     'fails the request without repeating it, for %s', async (url) => {
       const result = await run(withUrl(url), SECRET);
 
@@ -129,7 +141,12 @@ describe('a URL with a user name or password in it', () => {
     }));
     const result = await run(HTTP, 'fine');
 
-    expect(result.groups[0]?.results[0]?.error).toContain(REFUSED);
+    // The server wrote that URL: the message must not read as a fault in the request's own.
+    expect(result.groups[0]?.results[0]?.error).toBe(
+      'Redirect to https://api.example.com/next blocked: the server put a user name or password in the address, '
+        + 'and a request cannot be sent to such a URL',
+    );
+    expect(mockFetch).toHaveBeenCalledTimes(1);
     expect(JSON.stringify(result)).not.toContain(SECRET);
   });
 
@@ -144,6 +161,36 @@ describe('a URL with a user name or password in it', () => {
 
     expect(result.groups[0]?.results[0]?.error).toContain(REFUSED);
     expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+});
+
+describe('a request the run skips', () => {
+  const skippedUrl = (http: object) => skippedRequestResult(
+    { filePath: '/c/R.yml', yaml: { info: { name: 'R', type: 'http' }, http } } as never, 'bail',
+  ).url;
+
+  it.each([
+    [`https://u:${SECRET}@api.example.com/{{id}}`, undefined],
+    [`https://api.example.com/r?token=${SECRET}`, 'inherit'],
+    [`https://api.example.com/r?custkey=${SECRET}`, { type: 'apikey', key: 'custkey' }],
+  ])('shows %s without the credential', (url, auth) => {
+    expect(skippedUrl({ method: 'GET', url, auth })).not.toContain(SECRET);
+  });
+
+  it.each([
+    [{ type: 'apikey' }],
+    [{ type: 'bearer', key: 'custkey' }],
+  ])('masks no other parameter for %j', (auth) => {
+    const url = 'https://api.example.com/r?custkey=1';
+    expect(skippedUrl({ method: 'GET', url, auth })).toBe(url);
+  });
+
+  it('is masked in a request that crashed too', () => {
+    const { url } = crashedRequestResult(
+      { filePath: '/c/R.yml', yaml: { info: { name: 'R', type: 'http' }, http: { method: 'GET', url: `https://u:${SECRET}@h/` } } } as never,
+      new Error('x'),
+    );
+    expect(url).toBe('https://h/');
   });
 });
 
@@ -163,5 +210,9 @@ describe('a JSON text that does not parse', () => {
 
   it('still says something about a text it finds no fault in', () => {
     expect(describeJsonParseFailure('{"a": 1}')).toBe('syntax error');
+  });
+
+  it('survives a text nested too deep to read', () => {
+    expect(describeJsonParseFailure('['.repeat(200_000))).toBe('syntax error');
   });
 });

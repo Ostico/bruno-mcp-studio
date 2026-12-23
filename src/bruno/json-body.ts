@@ -47,8 +47,16 @@ export function firstJsonSyntaxError(
   options: { disallowComments: boolean },
 ): ParseError | undefined {
   const errors: ParseError[] = [];
-  parseJsonc(text, errors, { ...options, allowTrailingComma: false });
+  try {
+    parseJsonc(text, errors, { ...options, allowTrailingComma: false });
+  } catch {
+    // Nested too deep for a recursive parser. What it found until then still counts.
+  }
   return errors[0];
+}
+
+function describe(error: ParseError | undefined): string | undefined {
+  return error && `${printParseErrorCode(error.error)} at offset ${error.offset}`;
 }
 
 /**
@@ -65,9 +73,7 @@ export function firstJsonSyntaxError(
  */
 export function describeJsonSyntaxError(text: string): string | undefined {
   if (text.trim() === '') return undefined;
-  const first = firstJsonSyntaxError(text, { disallowComments: false });
-  if (first === undefined) return undefined;
-  return `${printParseErrorCode(first.error)} at offset ${first.offset}`;
+  return describe(firstJsonSyntaxError(text, { disallowComments: false }));
 }
 
 /**
@@ -77,8 +83,6 @@ export function describeJsonSyntaxError(text: string): string | undefined {
  * variables filled in those can be a credential.
  */
 export function describeJsonParseFailure(text: string): string {
-  const first = firstJsonSyntaxError(text, { disallowComments: true });
-  // Only when the two parsers disagree.
-  if (first === undefined) return 'syntax error';
-  return `${printParseErrorCode(first.error)} at offset ${first.offset}`;
+  // Nothing to describe when the text is nested too deep, or the two parsers disagree.
+  return describe(firstJsonSyntaxError(text, { disallowComments: true })) ?? 'syntax error';
 }

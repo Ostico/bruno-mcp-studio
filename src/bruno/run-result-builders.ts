@@ -10,12 +10,20 @@
  */
 
 import { type ParsedRequest } from './request-discovery.js';
+import { redactUrl } from './request-redaction.js';
 import { type ResolvedGroup } from './run-plan.js';
 import type {
   GroupRunResult,
   CollectionRunSummary,
   RequestExecutionResult,
 } from './types.js';
+
+/** The URL as the file has it, less any credential written into it. */
+function storedUrl(req: ParsedRequest): string {
+  const { url, auth } = req.yaml.http ?? {};
+  const keyName = typeof auth === 'object' && auth.type === 'apikey' ? auth.key : undefined;
+  return redactUrl(url ?? '', typeof keyName === 'string' ? [keyName] : []);
+}
 
 /**
  * The result for a request that threw before it could produce one.
@@ -33,7 +41,7 @@ export function crashedRequestResult(req: ParsedRequest, reason: unknown): Reque
     // A kind with no http block reports its kind where the method would go, and
     // no target: it never reached a URL, so claiming one would be a fiction.
     method: req.yaml.http?.method ?? (req.yaml.info.type ?? 'unknown').toUpperCase(),
-    url: req.yaml.http?.url ?? '',
+    url: storedUrl(req),
     status: 0,
     duration_ms: 0,
     tests: [],
@@ -60,7 +68,7 @@ export function skippedRequestResult(
   return {
     name: req.yaml.info.name,
     method: req.yaml.http?.method ?? (req.yaml.info.type ?? 'unknown').toUpperCase(),
-    url: req.yaml.http?.url ?? '',
+    url: storedUrl(req),
     status: 0,
     duration_ms: 0,
     tests: [],

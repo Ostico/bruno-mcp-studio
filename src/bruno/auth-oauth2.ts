@@ -19,8 +19,8 @@
  * a deadline and a limit on the answer. A second DNS lookup or a redirect would
  * each reach an address nobody checked, `http://169.254.169.254/` included.
  */
-import { checkedFetch } from './checked-fetch.js';
 import { createHash } from 'node:crypto';
+import { checkedFetch } from './checked-fetch.js';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { readBodyCapped } from './response-wrapper.js';
 import { validateUrl } from './url-validator.js';

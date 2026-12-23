@@ -6,16 +6,17 @@
  * are filled in, and the error goes back to the caller, so a credential would go
  * with it. Nothing is refused here that `fetch` would have sent.
  */
-export function checkedFetch(send: typeof fetch): typeof fetch {
-  return (input, init) => {
-    // One that does not parse is for the caller's own check, or for `fetch`, to refuse.
-    const url = URL.canParse(String(input)) ? new URL(String(input)) : undefined;
-    if (url?.username || url?.password) {
+type Send = (url: string, init: RequestInit) => Promise<Response>;
+
+export function checkedFetch(send: typeof fetch): Send {
+  return async (url, init) => {
+    if (holdsUserinfo(url)) {
       throw new Error(
         'the URL holds a user name or password, and a request cannot be sent to such a URL; use basic auth instead',
       );
     }
-    for (const [name, value] of Object.entries((init?.headers ?? {}) as Record<string, string>)) {
+    // Every caller builds its headers as a plain record.
+    for (const [name, value] of Object.entries(init.headers as Record<string, string>)) {
       // Outside the try: an invalid name is reported as it is.
       const probe = new Headers([[name, '']]);
       try {
@@ -26,6 +27,14 @@ export function checkedFetch(send: typeof fetch): typeof fetch {
         );
       }
     }
-    return send(input, init);
+    return send(url, init);
   };
+}
+
+/** Whether `fetch` would refuse this URL for the user name or password in it. */
+export function holdsUserinfo(url: string): boolean {
+  // One that does not parse is for the caller's own check, or for `fetch`, to refuse.
+  if (!URL.canParse(url)) return false;
+  const { username, password } = new URL(url);
+  return username !== '' || password !== '';
 }

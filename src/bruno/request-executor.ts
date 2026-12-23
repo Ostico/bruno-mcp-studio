@@ -48,7 +48,7 @@ import {
   type RunCookieJar,
 } from './cookie-jar.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
-import { checkedFetch } from './checked-fetch.js';
+import { checkedFetch, holdsUserinfo } from './checked-fetch.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { buildMetadata, executeGrpcRequest } from './grpc-transport.js';
@@ -648,7 +648,7 @@ async function executeSingleRequest(
 
       // SSRF check on redirect target
       const redirectCheck = await validateUrl(redirectUrl);
-      if (!redirectCheck.valid) {
+      if (!redirectCheck.valid || holdsUserinfo(redirectUrl)) {
         return {
           name,
           method,
@@ -658,7 +658,9 @@ async function executeSingleRequest(
           tests: [],
           error:
             `Redirect to ${redactUrl(redirectUrl, authQueryNames)} blocked: ` +
-            redirectCheck.reason,
+            (redirectCheck.valid
+              ? 'the server put a user name or password in the address, and a request cannot be sent to such a URL'
+              : redirectCheck.reason),
           ...withSendWarnings,
         };
       }
