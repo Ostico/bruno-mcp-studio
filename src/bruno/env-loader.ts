@@ -157,13 +157,19 @@ export async function loadEnvironment(
 
   const vars = new Map<string, string>();
 
-  for (const entry of variables) {
-    if (!entry || typeof entry.name !== 'string') {
+  for (const [index, entry] of variables.entries()) {
+    if (entry?.disabled === true) {
       continue;
     }
 
-    if (entry.disabled === true) {
-      continue;
+    // Skipping it would send the placeholder of a variable the file does hold.
+    // The message gives its position only: the entry can hold a credential.
+    if (typeof entry?.name !== 'string') {
+      throw environmentFailure(
+        envName,
+        file,
+        `cannot be used: entry ${index + 1} of its "variables" has no text "name"`,
+      );
     }
 
     if (isUnavailableSecret(entry)) {

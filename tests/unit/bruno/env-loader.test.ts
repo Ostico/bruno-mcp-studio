@@ -287,19 +287,43 @@ describe('Environment Loader', () => {
       });
     });
 
-    it('should skip entries that are null or lack a string name', async () => {
-      const envDir = join(tempDir, 'environments');
-      await fs.mkdir(envDir, { recursive: true });
-      // First entry is null, second has a non-string name, third has no name,
-      // fourth is valid — only the valid one survives.
+    // The value sits next to the missing name, so the message must not carry it.
+    it.each([
+      ['null', '- null'],
+      ['plain text', '- hunter2'],
+      ['a mapping without a name', '- token: hunter2'],
+      ['a value without a name', '- value: hunter2'],
+      ['a name that is a number', '- name: 123\n    value: hunter2'],
+    ])('refuses an entry that is %s', async (_label, entry) => {
+      await fs.mkdir(join(tempDir, 'environments'), { recursive: true });
       await fs.writeFile(
-        join(envDir, 'dev.yml'),
-        `name: dev\nvariables:\n  - null\n  - name: 123\n    value: numeric-name\n  - value: nameless\n  - name: good\n    value: yes\n`,
+        join(tempDir, 'environments', 'dev.yml'),
+        `name: dev\nvariables:\n  - name: good\n    value: yes\n  ${entry}\n`,
       );
 
-      const vars = await loadEnvironment(tempDir, 'dev');
-      expect(vars.size).toBe(1);
-      expect(vars.get('good')).toBe('yes');
+      await expect(loadEnvironment(tempDir, 'dev')).rejects.toThrow(
+        /^Environment "dev" could not be loaded: environments\/dev\.yml cannot be used: entry 2 of its "variables" has no text "name"\. No request was sent with it, because its variables would have gone out as literal {{name}} text\.$/,
+      );
+    });
+
+    it('ignores a disabled entry, with or without a name', async () => {
+      await fs.mkdir(join(tempDir, 'environments'), { recursive: true });
+      await fs.writeFile(
+        join(tempDir, 'environments', 'dev.yml'),
+        'variables:\n  - value: x\n    disabled: true\n  - name: good\n    value: yes\n',
+      );
+
+      expect([...await loadEnvironment(tempDir, 'dev')]).toEqual([['good', 'yes']]);
+    });
+
+    it('accepts the empty name Bruno writes for a row left unnamed', async () => {
+      await fs.mkdir(join(tempDir, 'environments'), { recursive: true });
+      await fs.writeFile(
+        join(tempDir, 'environments', 'dev.yml'),
+        "variables:\n  - name: ''\n    value: ''\n  - name: good\n    value: yes\n",
+      );
+
+      expect((await loadEnvironment(tempDir, 'dev')).get('good')).toBe('yes');
     });
   });
 
