@@ -36,6 +36,8 @@ import {
   applyBruTransportUpdates,
   applyKindAgnosticUpdates,
   applyYamlTransportUpdates,
+  assertAuthFitsKind,
+  awsBlock,
   buildBruAuthBlock,
   transportKindToEdit,
   buildBruWebsocketMessages,
@@ -280,7 +282,7 @@ export class RequestBuilder {
             // edit setting api-key auth wrote `type: api-key` where Bruno writes
             // `apikey` — a mode its reader does not match, on a request that had
             // just been told to authenticate.
-            yamlHttp.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config || {});
+            yamlHttp.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config || {}, yamlHttp.auth);
           }
           if (updates.query) {
             yamlHttp.params = replaceQueryParams(
@@ -585,6 +587,9 @@ export class RequestBuilder {
             value: input.auth.config.value || '{{apiKey}}',
             placement: toBruApiKeyPlacement(input.auth.config)
           };
+          break;
+        case 'awsv4':
+          bruFile.auth.awsv4 = awsBlock(input.auth.config);
           break;
       }
     }
@@ -895,7 +900,7 @@ export class RequestBuilder {
       // the same function the creation path uses so the persisted shape is
       // identical either way.
       httpBlock.auth = toBrunoAuthMode(updates.auth.type);
-      updated.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config || {});
+      updated.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config || {}, updated.auth);
     }
 
     return updated;
@@ -977,6 +982,7 @@ export class RequestBuilder {
       }
     }
 
+    assertAuthFitsKind(input.kind, input.auth);
     // Validate auth configuration if provided
     if (input.auth && input.auth.type !== 'none') {
       this.validateAuthConfig(input.auth.type, input.auth.config);
@@ -1002,6 +1008,9 @@ export class RequestBuilder {
         if (!config.key || !config.value) {
           throw new BrunoError('Key and value are required for API key auth', 'VALIDATION_ERROR');
         }
+        break;
+      case 'awsv4':
+        awsBlock(config);
         break;
     }
   }

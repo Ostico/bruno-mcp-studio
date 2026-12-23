@@ -37,7 +37,7 @@ jest.mock('@modelcontextprotocol/sdk/server/stdio.js', () => ({
 import { BrunoMcpServer } from '../../../src/server';
 
 /** Every auth mode the writer can be given, in the order the schemas list them. */
-const ALL_AUTH_MODES = ['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'inherit'];
+const ALL_AUTH_MODES = ['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'];
 
 /**
  * Collect the options of every `z.enum` reachable from a validator.

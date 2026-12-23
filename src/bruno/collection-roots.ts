@@ -164,10 +164,9 @@ interface BruRootJson {
 /**
  * Normalise a root file's auth into the shape a request's auth already has.
  *
- * Both dialects spell it `{ mode, [mode]: {...} }` here, where a request file
- * says `{ type, ... }` — one rename of the same data. Shared by both parsers
- * because the YAML root turned out to use the `mode` spelling too, which the
- * request-level YAML auth normalisation does not cover.
+ * A `.bru` root parses to `{ mode, [mode]: {...} }`. Bruno writes a `.yml` root
+ * the way it writes a request, `{ type, ... }`, and that is already the shape
+ * wanted here; the `mode` spelling is read from `.yml` as well.
  *
  * The mode is deliberately not validated against the union: a root file uses
  * Bruno's own vocabulary, and `bruAuthToYamlAuth` already warns about a mode it
@@ -178,7 +177,10 @@ function normalizeRootAuth(raw: unknown): YamlAuth | undefined {
   if (!raw || typeof raw !== 'object') {
     return undefined;
   }
-  const mode = (raw as { mode?: unknown }).mode;
+  const { mode, type } = raw as { mode?: unknown; type?: unknown };
+  if (mode === undefined && typeof type === 'string') {
+    return type === 'none' ? undefined : raw as YamlAuth;
+  }
   if (typeof mode !== 'string' || mode === 'none') {
     return undefined;
   }
@@ -204,11 +206,7 @@ function parseBruRoot(content: string, source: string): ParsedRoot {
 
 function parseYamlRoot(content: string, source: string): ParsedRoot {
   // Both YAML root kinds carry the same `request:` section as a folder file, so
-  // the folder parser reads either. Its auth normalisation does NOT apply
-  // though: a root file spells auth `{ mode, [mode]: {...} }` whatever the
-  // dialect, not the request's `{ type, ... }` — so that goes through
-  // normalizeRootAuth like the `.bru` case. Established by test, after the
-  // parsed shape came back as `mode`.
+  // the folder parser reads either.
   const parsed = parseYamlFolder(content);
   const request = (parsed.request ?? {}) as Record<string, unknown>;
 

@@ -35,7 +35,7 @@ export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH' | 'HEAD' | 
  * never authenticates looks identical to a working one until the server answers
  * 401, so the split is written down rather than left to be discovered.
  */
-export type AuthType = 'none' | 'bearer' | 'basic' | 'oauth2' | 'api-key' | 'digest' | 'inherit';
+export type AuthType = 'none' | 'bearer' | 'basic' | 'oauth2' | 'api-key' | 'digest' | 'awsv4' | 'inherit';
 
 /**
  * Auth modes the executor applies to the outgoing request itself.
@@ -43,13 +43,13 @@ export type AuthType = 'none' | 'bearer' | 'basic' | 'oauth2' | 'api-key' | 'dig
  * `bearer` and `basic` become an Authorization header; `api-key` becomes either a
  * caller-named header or a query parameter, per its placement. `digest` and
  * `oauth2` are applied too, but not from the request alone: digest answers a
- * 401 challenge and re-sends, and oauth2 fetches a token first. Being here is
- * the promise that a credential reaches the wire, not that it is computed
- * before the first byte.
+ * 401 challenge and re-sends, oauth2 fetches a token first, and `awsv4` signs the
+ * request as it is sent. Being here is the promise that a credential reaches the
+ * wire, not that it is computed before the first byte.
  */
 export type AppliedAuthType = Extract<
   AuthType,
-  'bearer' | 'basic' | 'api-key' | 'digest' | 'oauth2'
+  'bearer' | 'basic' | 'api-key' | 'digest' | 'oauth2' | 'awsv4'
 >;
 
 /**
@@ -72,11 +72,8 @@ export type UnappliedAuthType = never;
 /**
  * The auth mode that defers to the enclosing folder or collection.
  *
- * Bruno resolves `inherit` by walking up to the nearest folder or collection auth
- * block. This tool does not model that walk, so a request set to `inherit` goes
- * out with no credential and carries a warning saying so — the same treatment as
- * an `UnappliedAuthType`, for a different reason: the credential is not missing,
- * it is somewhere this tool does not look.
+ * It resolves to the nearest folder or collection auth block. When none of them
+ * defines auth, the request goes out with no credential and a warning says so.
  *
  * It is a member of `AuthType` rather than a mode to normalize away because both
  * file formats write it and reading it as `none` is a silent downgrade: `none`
@@ -260,6 +257,7 @@ export interface BruAuth {
     username: string;
     password: string;
   };
+  awsv4?: Record<string, string>;
 }
 
 // A single multipart/form-data part.
@@ -1249,8 +1247,7 @@ export type BrunoCollectionConfig = Omit<BrunoCollection, 'type'> & {
 export type HttpRequestMethod = Extract<HttpMethod, 'GET' | 'POST' | 'PUT' | 'DELETE' | 'PATCH'>;
 
 // `AuthenticationMethod` used to live here, listing bearer/basic/oauth2/api-key
-// as the "authentication methods". Nothing imported it and it was wrong anyway —
-// oauth2 is never applied. AppliedAuthType / UnappliedAuthType, declared beside
+// as the "authentication methods". Nothing imported it. AppliedAuthType / UnappliedAuthType, declared beside
 // AuthType, carry that distinction correctly and are used by the executor.
 
 // ---------------------------------------------------------------------------

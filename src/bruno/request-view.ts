@@ -10,6 +10,7 @@
  * back to `write_request`.
  */
 
+import { isAutomatableGrant } from './auth-oauth2.js';
 import type {
   BruFile,
   BruParam,
@@ -100,7 +101,7 @@ export interface RequestView {
   docs?: string;
   /**
    * What the file says that the runner will not act on. A read tool that showed
-   * an `oauth2` block without saying it is never applied would read as a
+   * an `ntlm` block without saying it is never applied would read as a
    * working credential, so the gap is reported rather than left to be inferred
    * from a run that quietly goes out unauthenticated.
    */
@@ -162,8 +163,10 @@ export interface RequestViewWebsocket {
   messages: RequestViewMessage[];
 }
 
-/** Auth modes stored faithfully but never turned into a credential on the wire. */
-const UNAPPLIED_AUTH_MODES = new Set(['oauth2', 'digest']);
+/** Every auth mode a run acts on, but for oauth2, where the grant decides. Any other is kept in the file and not applied. */
+const APPLIED_AUTH_MODES = new Set([
+  'none', 'inherit', 'bearer', 'basic', 'api-key', 'apikey', 'digest', 'awsv4',
+]);
 
 /**
  * A message as either dialect's model holds it. Both spell the payload `content`
@@ -202,15 +205,15 @@ function entry(name: string, value: string, disabled?: boolean): RequestViewEntr
   return disabled ? { name, value, disabled: true } : { name, value };
 }
 
-function authNotes(mode: string | undefined): string[] {
-  if (!mode || mode === 'none') return [];
-  if (mode === 'inherit') {
-    return ['auth mode "inherit" is stored, but collection and folder auth are not resolved at run time, so the request is sent unauthenticated'];
+function authNotes(mode: string | undefined, config: Record<string, unknown> | undefined): string[] {
+  if (mode === 'oauth2') {
+    const grant = config?.grantType === undefined ? undefined : String(config.grantType);
+    return isAutomatableGrant(grant) ? [] : [
+      `oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`,
+    ];
   }
-  if (UNAPPLIED_AUTH_MODES.has(mode)) {
-    return [`auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`];
-  }
-  return [];
+  if (!mode || APPLIED_AUTH_MODES.has(mode)) return [];
+  return [`auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`];
 }
 
 /**
@@ -382,7 +385,7 @@ function fromBru(bru: BruFile, filePath: string): RequestView {
     },
     settings: bru.settings as Record<string, unknown> | undefined,
     docs: bru.docs,
-    notes: authNotes(mode),
+    notes: authNotes(mode, bruAuthConfig(bru)),
   });
 }
 
@@ -486,7 +489,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     },
     settings: yaml.settings as Record<string, unknown> | undefined,
     docs: yaml.docs,
-    notes: authNotes(mode),
+    notes: authNotes(mode, config),
   });
 }
 

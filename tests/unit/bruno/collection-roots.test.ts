@@ -308,4 +308,16 @@ request:
 
     expect(chain.headers[0]).toEqual({ name: 'x-collection', value: 'from-collection' });
   });
+
+  it.each([
+    ['bearer', '    type: bearer\n    token: t\n', { type: 'bearer', token: 't' }],
+    ['none', '    type: none\n', undefined],
+    ['no mode at all', '    token: t\n', undefined],
+    ['mode before type', '    mode: bearer\n    type: basic\n    bearer:\n      token: t\n', { type: 'bearer', token: 't' }],
+  ])('reads the auth Bruno writes in a .yml root: %s', async (_label, block, expected) => {
+    fsWith({ '/c/opencollection.yml': `info:\n  name: C\nrequest:\n  auth:\n${block}` });
+    const chain = await createRootLoader('/c').forRequest('/c/r.yml');
+    expect(chain.auth).toEqual(expected);
+  });
+
 });

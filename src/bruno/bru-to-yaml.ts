@@ -272,6 +272,8 @@ export function bruAuthToYamlAuth(
       // the handful it understands. Listing them here would silently drop the
       // rest on the way to a model that can hold them (`YamlAuth` is indexed).
       return { type: 'oauth2', ...(auth.oauth2 ?? {}) };
+    case 'awsv4':
+      return { type: 'awsv4', ...(auth.awsv4 ?? {}) };
     default:
       // Anything this does not model yet is carried by type alone, so the
       // scheme is reported as unapplied rather than vanishing silently.

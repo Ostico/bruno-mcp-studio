@@ -5,14 +5,16 @@
  * that file sits on the repo-wide `max-lines` ceiling, and this is the part of
  * it with one job and no I/O.
  *
- * Two of the modes here do not finish their work in this function, and cannot.
+ * Three of the modes here do not finish their work in this function, and cannot.
  * `digest` needs a nonce the server has not issued yet, so it contributes
  * nothing on the first request and is completed by the challenge retry in the
  * executor. `oauth2` needs a token fetched from another endpoint, so the token
- * arrives as an argument and this only decides where to put it. Everything else
+ * arrives as an argument and this only decides where to put it. `awsv4` signs the
+ * finished request, so its credentials are handed back for the send. Everything else
  * is decidable from the request alone.
  */
 import { isAutomatableGrant } from './auth-oauth2.js';
+import { awsCredentials, type AwsCredentials } from './auth-aws4.js';
 import type { YamlAuth } from './types.js';
 
 /**
@@ -55,6 +57,8 @@ export type AuthDisposition =
   | { outcome: 'done' }
   /** The credential belongs in the target's query string; the caller appends it. */
   | { outcome: 'query'; key: string; value: string }
+  /** The request must be signed with these when it is sent. HTTP only. */
+  | { outcome: 'sign'; credentials: AwsCredentials }
   /** This mode cannot be honoured on this transport. The request must not be sent. */
   | { outcome: 'refused'; reason: string };
 
@@ -95,6 +99,14 @@ function refuseOnTransport(
     };
   }
 
+  if (mode === 'awsv4') {
+    return {
+      outcome: 'refused',
+      reason: `auth mode "awsv4" is not applied to a ${transport} request: the signature covers an `
+        + 'HTTP method, path and body. Build the signed URL or header in a pre-request script.',
+    };
+  }
+
   // A `ws://` URL carries a query string exactly as an `http://` one does, and a
   // token in the query is a common way to authenticate a socket — so this refusal
   // is gRPC's alone. Refusing it for WebSocket would have been a refusal whose
@@ -122,7 +134,7 @@ function refuseOnTransport(
   }
 
   if (!HEADER_MODES.has(mode)) {
-    // awsv4, wsse, ntlm and anything the parser accepted that this does not
+    // wsse, ntlm and anything the parser accepted that this does not
     // model. On HTTP these warn and the request still goes out; for a transport
     // being taught from scratch there is no reason to inherit that.
     return {
@@ -264,6 +276,11 @@ export function applyAuth(
       // hash over a nonce the server has not issued. `executeSingleRequest`
       // answers the 401 challenge and re-sends.
       return DONE;
+    }
+
+    case 'awsv4': {
+      const credentials = awsCredentials(auth, subst, warnings);
+      return credentials ? { outcome: 'sign', credentials } : DONE;
     }
 
     case 'oauth2': {
