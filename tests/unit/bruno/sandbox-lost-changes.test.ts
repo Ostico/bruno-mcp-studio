@@ -46,6 +46,17 @@ describe('a pre-request script', () => {
       .toBe('Could not read back what the script did: the changes to the request (reading them took longer than 100ms)');
   });
 
+  // The interrupt can fire a moment before the host's clock shows the budget gone.
+  it('says so whatever the clock shows', () => {
+    const now = jest.spyOn(Date, 'now').mockReturnValue(Date.now());
+    try {
+      expect(runPreRequestJob('req.setBody({ toJSON: function () { for (;;) {} } });', request, 100).error)
+        .toContain('reading them took longer than 100ms');
+    } finally {
+      now.mockRestore();
+    }
+  });
+
   // What was set before a throw is kept for later requests, so its loss matters
   // there too.
   it('names what was lost after its own error', () => {
@@ -60,7 +71,7 @@ describe('a pre-request script', () => {
 
   // The thrown value belongs to the script. Looking at it on the host would run
   // this getter where no timeout can stop it.
-  it.each(['stack', 'message', 'name', 'constructor', 'toString'])(
+  it.each(['stack', 'message', 'name', 'constructor', 'toString', 'code'])(
     'never reads %s of what the failed read threw',
     (property) => {
       const started = Date.now();
@@ -75,6 +86,21 @@ describe('a pre-request script', () => {
       expect(Date.now() - started).toBeLessThan(2500);
     },
   );
+
+  it.each([
+    ['a getter on an error', "Object.defineProperty(new Error('x'), 'code', { get: spin })"],
+    ['a proxy of an error', "new Proxy(new Error('x'), { getOwnPropertyDescriptor: spin, get: spin, getPrototypeOf: spin })"],
+  ])('never runs %s that the failed read threw', (_what, thrown) => {
+    const started = Date.now();
+    const result = runPreRequestJob(
+      `function spin() { var e = Date.now() + 3000; while (Date.now() < e) {} }
+       req.setBody({ toJSON: function () { throw ${thrown}; } });`,
+      request,
+      1000,
+    );
+    expect(result.error).toContain(NOT_JSON);
+    expect(Date.now() - started).toBeLessThan(2500);
+  });
 });
 
 describe('a test script', () => {

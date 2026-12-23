@@ -1,3 +1,4 @@
+import { types } from 'node:util';
 import vm from 'node:vm';
 
 /**
@@ -22,9 +23,9 @@ export function readSandboxJson(context: vm.Context, expression: string, timeout
  * Read one part of what a script did, or record in `lost` that it could not be
  * read and why.
  *
- * The thrown value is never looked at. It can be the script's own object, and a
- * getter on it would run on the host stack with no timeout left to stop it. The
- * clock tells the two causes apart instead.
+ * The thrown value can be the script's own object, and a getter on it would run
+ * on the host stack with no timeout left to stop it. So nothing here reads a
+ * property of it; `isInterrupt` looks at a descriptor instead.
  */
 export function readOrReportLost(
   context: vm.Context,
@@ -33,17 +34,27 @@ export function readOrReportLost(
   part: string,
   lost: string[],
 ): unknown {
-  const started = Date.now();
   try {
     return readSandboxJson(context, expression, timeout);
-  } catch {
+  } catch (error: unknown) {
     lost.push(
-      Date.now() - started >= timeout
+      isInterrupt(error)
         ? `${part} (reading them took longer than ${timeout}ms)`
         : `${part} (they could not be serialised; a circular object or a BigInt does that)`,
     );
     return undefined;
   }
+}
+
+/**
+ * Whether Node stopped the read because its timeout ran out.
+ *
+ * `isNativeError` is false for a proxy, so no trap can run, and a descriptor is
+ * read without calling a getter.
+ */
+function isInterrupt(error: unknown): boolean {
+  return types.isNativeError(error)
+    && Object.getOwnPropertyDescriptor(error, 'code')?.value === 'ERR_SCRIPT_EXECUTION_TIMEOUT';
 }
 
 /** The sentence for the parts that were lost. */
