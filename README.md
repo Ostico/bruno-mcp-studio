@@ -376,7 +376,7 @@ Notable options:
 - `body.type: "form-data"` — multipart uploads, per-part `contentType`, multi-file fields
 - `auth.type` — `bearer`, `basic`, `api-key`, `digest`, `oauth2`, `awsv4`, `inherit`, `none`
 - `scripts` — inline `pre-request`, `post-response`, `tests` (no separate `add_test_script` call needed)
-- `settings.timeout` — script and request timeout in ms
+- `settings.timeout` — script and request timeout in ms; a script gets 300000 (5 minutes) at most
 
 `name` and `filename` are independent, as they are in Bruno itself: `name` changes the request's name inside the file and `filename` moves the file, so pass both to keep them in step. A `filename` is a basename in the request's own folder, its extension is optional and must match the collection's format if given, and a name already taken by another file is refused. The path it moved to comes back in the response — use it as `filePath` from then on.
 
@@ -617,7 +617,7 @@ No script changes a file. Variables written by `setEnvVar` and `setCollectionVar
 | `req.setUrl(url)` `req.setMethod(method)` `req.setBody(body)` | A `GET` or `HEAD` request that still has a body fails, because the HTTP client refuses it |
 | `req.setHeader(name, v)` `req.setHeaders(headers)` | `setHeaders` replaces the whole set |
 | `req.deleteHeader(name)` `req.deleteHeaders(names)` | In any case. A header the HTTP client adds itself, such as `User-Agent`, is still sent |
-| `req.setTimeout(ms)` `req.setMaxRedirects(n)` | A `timeout` or `maxRedirects` in the request's settings wins, with a warning. `timeout: 0` does not count |
+| `req.setTimeout(ms)` `req.setMaxRedirects(n)` | A `timeout` or `maxRedirects` in the request's settings wins, with a warning. `timeout: 0` does not count. 50 redirects at most |
 
 On a gRPC request `req.setTimeout` is the call's deadline. `setMethod`, `setMaxRedirects` and, on a WebSocket request, `setTimeout` have nothing to act on there, and the result's `warnings` say so. On both, a generator such as `{{$guid}}` written in the URL or in a header runs again for `req`, so it does not show the value that was sent; set it with `bru.setVar` first if a test needs it.
 

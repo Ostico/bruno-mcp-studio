@@ -15,7 +15,11 @@
  * have written by hand. Any `.bru` request with both a settings block and a
  * script hit this, which is most of the ones worth writing.
  */
-import { scriptTimeoutMs, DEFAULT_SCRIPT_TIMEOUT_MS } from '../../../src/bruno/script-timeout';
+import {
+  scriptTimeoutMs,
+  DEFAULT_SCRIPT_TIMEOUT_MS,
+  MAX_SCRIPT_TIMEOUT_MS,
+} from '../../../src/bruno/script-timeout';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
 import { TestRunner } from '../../../src/bruno/test-runner';
 import { promises as fs } from 'fs';
@@ -85,6 +89,26 @@ describe('choosing the script budget', () => {
       expect(scriptTimeoutMs({ timeout })).toBe(DEFAULT_SCRIPT_TIMEOUT_MS);
     },
   );
+
+  // The parent waits the budget plus a second. Past 2^31-1 a timer fires after
+  // 1 ms instead, which killed the script before it started.
+  it.each([2 ** 31 - 2, 2 ** 32, 1e20])('lowers %p to the most a script may take', (timeout) => {
+    expect(scriptTimeoutMs({ timeout })).toBe(MAX_SCRIPT_TIMEOUT_MS);
+  });
+
+  it('caps at five minutes and leaves the cap itself alone', () => {
+    expect(MAX_SCRIPT_TIMEOUT_MS).toBe(300_000);
+    expect(scriptTimeoutMs({ timeout: 300_000 })).toBe(300_000);
+    expect(scriptTimeoutMs({ timeout: 299_999 })).toBe(299_999);
+  });
+
+  // vm takes whole milliseconds, one or more, and throws for anything else.
+  it.each([
+    [1500.7, 1500],
+    [0.4, 1],
+  ])('makes %p a whole number of milliseconds', (timeout, expected) => {
+    expect(scriptTimeoutMs({ timeout })).toBe(expected);
+  });
 
   it('ignores a non-numeric timeout rather than passing it through', () => {
     expect(scriptTimeoutMs({ timeout: 'inherit' })).toBe(DEFAULT_SCRIPT_TIMEOUT_MS);

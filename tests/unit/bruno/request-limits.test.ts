@@ -37,4 +37,33 @@ describe('resolveMaxRedirects', () => {
   ])('settings %j, script %s', (settings, scripted, expected) => {
     expect(resolveMaxRedirects(settings, scripted)).toEqual(expected);
   });
+
+  it.each([
+    [50, 50],
+    [51, 50],
+    [1e20, 50],
+    [Number.POSITIVE_INFINITY, 50],
+    [1.5, 1],
+    [Number.NaN, 5],
+    ['many', 5],
+    ['3', 3],
+  ])('reads %p from the file as %d', (authored, expected) => {
+    expect(resolveMaxRedirects({ maxRedirects: authored as number }).maxRedirects).toBe(expected);
+  });
+
+  it('says when it lowered the number, and who asked for it', () => {
+    expect(resolveMaxRedirects({ maxRedirects: 50 }).warning).toBeUndefined();
+    expect(resolveMaxRedirects({ maxRedirects: 51 }).warning).toBe(
+      'settings.maxRedirects (51) is above the maximum of 50; 50 was used instead',
+    );
+    expect(resolveMaxRedirects(undefined, 1000).warning).toBe(
+      'req.setMaxRedirects() (1000) is above the maximum of 50; 50 was used instead',
+    );
+  });
+
+  it('reports both when the file wins and is too high as well', () => {
+    const { warning } = resolveMaxRedirects({ maxRedirects: 99 }, 3);
+    expect(warning).toContain(WINS('maxRedirects', 'req.setMaxRedirects()'));
+    expect(warning).toContain('settings.maxRedirects (99) is above the maximum of 50');
+  });
 });

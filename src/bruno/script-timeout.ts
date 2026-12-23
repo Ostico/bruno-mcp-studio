@@ -2,6 +2,17 @@
 export const DEFAULT_SCRIPT_TIMEOUT_MS = 5000;
 
 /**
+ * The most a script may take, whatever the file declares.
+ *
+ * The server waits this budget plus an overhead for the script's process. Near
+ * 2^31-1 that sum no longer fits a timer, which then fires after 1 ms: the
+ * largest budgets killed the script before it started. A script that never ends
+ * also holds one of the few sandbox slots for the whole of its budget, so the
+ * cap sits far below what a timer can hold.
+ */
+export const MAX_SCRIPT_TIMEOUT_MS = 300_000;
+
+/**
  * The script budget for a request, in a form the sandbox will accept.
  *
  * `settings.timeout` cannot be handed over as-is. Upstream spells "no limit" as
@@ -23,12 +34,13 @@ export const DEFAULT_SCRIPT_TIMEOUT_MS = 5000;
  * A script cannot be given an unbounded budget — the worker has no encoding for
  * it — so "no limit" collapses to the same default an undeclared timeout gets.
  * A negative or non-finite value is treated the same way, since neither is a
- * budget the worker can take either.
+ * budget the worker can take either. A fraction is cut to whole milliseconds,
+ * the only thing `vm` accepts.
  */
 export function scriptTimeoutMs(settings: { timeout?: unknown } | undefined): number {
   const declared = settings?.timeout;
   if (typeof declared !== 'number' || !Number.isFinite(declared) || declared <= 0) {
     return DEFAULT_SCRIPT_TIMEOUT_MS;
   }
-  return declared;
+  return Math.min(Math.max(1, Math.floor(declared)), MAX_SCRIPT_TIMEOUT_MS);
 }

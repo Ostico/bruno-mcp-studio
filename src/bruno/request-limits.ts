@@ -74,21 +74,41 @@ export function resolveTimeout(
   return { timeoutMs: Math.floor(n) };
 }
 
+const DEFAULT_MAX_REDIRECTS = 5;
+
+/**
+ * Every hop is a new connection to an address the server on the other side
+ * chose, so the number of them cannot be left to the file alone. 50 is curl's
+ * default, well past any chain that ends.
+ */
+const MAX_REDIRECTS = 50;
+
 /**
  * The most redirects to follow. Bruno's default and clamp: 5 when nothing says
- * otherwise, and 5 again in place of a negative value.
+ * otherwise, and 5 again in place of a negative value or one that is not a
+ * number. Above the cap, the cap applies and a warning says so.
  */
 export function resolveMaxRedirects(
   settings: YamlSettings | undefined,
   scripted?: number,
 ): { maxRedirects: number; warning?: string } {
   const authored = settings?.maxRedirects;
-  const maxRedirects = authored ?? scripted ?? 5;
+  // The parsers let only numbers through, NaN and Infinity among them. Number()
+  // keeps a string from a caller that skipped them out of the comparisons.
+  const asked = Number(authored ?? scripted ?? DEFAULT_MAX_REDIRECTS);
+  const warnings: string[] = [];
+  if (authored !== undefined && scripted !== undefined) {
+    warnings.push(settingWins('maxRedirects', 'req.setMaxRedirects()'));
+  }
+  if (asked > MAX_REDIRECTS) {
+    const source = authored === undefined ? 'req.setMaxRedirects()' : 'settings.maxRedirects';
+    warnings.push(
+      `${source} (${asked}) is above the maximum of ${MAX_REDIRECTS}; ${MAX_REDIRECTS} was used instead`,
+    );
+  }
   return {
-    maxRedirects: maxRedirects < 0 ? 5 : maxRedirects,
-    ...(authored !== undefined && scripted !== undefined
-      ? { warning: settingWins('maxRedirects', 'req.setMaxRedirects()') }
-      : {}),
+    maxRedirects: asked >= 0 ? Math.min(Math.floor(asked), MAX_REDIRECTS) : DEFAULT_MAX_REDIRECTS,
+    ...(warnings.length > 0 ? { warning: warnings.join('. ') } : {}),
   };
 }
 
