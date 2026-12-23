@@ -19,6 +19,7 @@
  * a deadline and a limit on the answer. A second DNS lookup or a redirect would
  * each reach an address nobody checked, `http://169.254.169.254/` included.
  */
+import { checkedFetch } from './checked-fetch.js';
 import { createHash } from 'node:crypto';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { readBodyCapped } from './response-wrapper.js';
@@ -234,7 +235,7 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
   let pinned: DispatcherResult | undefined;
   try {
     pinned = await buildDispatcher({}, new URL(config.accessTokenUrl).hostname, check.addresses);
-    response = await (pinned?.fetch ?? fetchFn)(config.accessTokenUrl, {
+    response = await checkedFetch(pinned?.fetch ?? fetchFn)(config.accessTokenUrl, {
       method: 'POST',
       headers,
       body: formBody(config, useHeaderForClient).toString(),

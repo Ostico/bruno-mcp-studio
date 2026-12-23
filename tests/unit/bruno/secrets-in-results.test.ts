@@ -9,7 +9,7 @@
  */
 import * as fs from 'node:fs/promises';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
-import { withHeaderCheck } from '../../../src/bruno/request-headers';
+import { checkedFetch } from '../../../src/bruno/checked-fetch';
 import { describeJsonParseFailure } from '../../../src/bruno/json-body';
 
 jest.mock('node:fs/promises');
@@ -24,6 +24,7 @@ jest.mock('../../../src/bruno/fetch-dispatcher', () => ({
   buildDispatcher: jest.fn().mockResolvedValue(undefined),
 }));
 
+const realFetch = global.fetch;
 const mockFetch = jest.fn();
 (global as any).fetch = mockFetch;
 
@@ -97,10 +98,52 @@ describe('a header value that cannot be sent', () => {
   });
 
   it('leaves the error of an invalid name as it is', () => {
-    const send = withHeaderCheck(mockFetch as unknown as typeof fetch);
+    const send = checkedFetch(mockFetch as unknown as typeof fetch);
 
     expect(() => send('https://api.example.com', { headers: { 'bad name': SECRET } }))
       .toThrow(/"bad name" is an invalid header name/);
+  });
+});
+
+describe('a URL with a user name or password in it', () => {
+  const REFUSED = 'the URL holds a user name or password';
+  const withUrl = (url: string) => HTTP.replace('https://api.example.com/r', url);
+
+  // The real fetch, because the text it writes is what must not come back.
+  beforeEach(() => {
+    mockFetch.mockImplementation(realFetch);
+  });
+
+  it.each(['https://u:{{token}}@api.example.com/r', 'https://{{token}}@api.example.com/r'])(
+    'fails the request without repeating it, for %s', async (url) => {
+      const result = await run(withUrl(url), SECRET);
+
+      expect(result.groups[0]?.results[0]?.error).toContain(REFUSED);
+      expect(JSON.stringify(result)).not.toContain(SECRET);
+    },
+  );
+
+  it('fails a redirect to one', async () => {
+    mockFetch.mockImplementationOnce(async () => new Response(null, {
+      status: 302, headers: { location: `https://u:${SECRET}@api.example.com/next` },
+    }));
+    const result = await run(HTTP, 'fine');
+
+    expect(result.groups[0]?.results[0]?.error).toContain(REFUSED);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+
+  it('fails an oauth2 token request to one', async () => {
+    const result = await run(`${HTTP}  auth:
+    type: oauth2
+    grantType: client_credentials
+    accessTokenUrl: "https://u:{{token}}@login.example.com/token"
+    clientId: id
+    clientSecret: other
+`, SECRET);
+
+    expect(result.groups[0]?.results[0]?.error).toContain(REFUSED);
+    expect(JSON.stringify(result)).not.toContain(SECRET);
   });
 });
 

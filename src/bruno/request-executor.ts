@@ -48,7 +48,7 @@ import {
   type RunCookieJar,
 } from './cookie-jar.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
-import { withHeaderCheck } from './request-headers.js';
+import { checkedFetch } from './checked-fetch.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { buildMetadata, executeGrpcRequest } from './grpc-transport.js';
@@ -566,7 +566,7 @@ async function executeSingleRequest(
 
   const dispatcherResult = await dispatcherFor(url, urlCheck.addresses);
 
-  const fetchFn = withHeaderCheck(dispatcherResult ? dispatcherResult.fetch : fetch);
+  const fetchFn = checkedFetch(dispatcherResult ? dispatcherResult.fetch : fetch);
   if (dispatcherResult) {
     (fetchOpts as { dispatcher?: unknown }).dispatcher = dispatcherResult.dispatcher;
   }
@@ -722,7 +722,7 @@ async function executeSingleRequest(
       // Signed again for the same origin only, and by where the chain began: a
       // host it left and came back through chose this address.
       signing = signing && new URL(redirectUrl).origin === new URL(url).origin;
-      response = await (hop ? hop.fetch : fetch)(
+      response = await checkedFetch(hop ? hop.fetch : fetch)(
         ...(aws && signing ? await signAwsRequest(redirectUrl, currentOpts, aws) : [redirectUrl, currentOpts] as const),
       );
       if (cookieJar) {
