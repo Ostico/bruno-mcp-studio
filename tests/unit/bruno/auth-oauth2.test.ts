@@ -15,13 +15,17 @@ import {
 import type { YamlRequest } from '../../../src/bruno/types';
 import type { RootChain } from '../../../src/bruno/collection-roots';
 import { validateUrl } from '../../../src/bruno/url-validator';
+import { buildDispatcher } from '../../../src/bruno/fetch-dispatcher';
 
 jest.mock('../../../src/bruno/url-validator', () => ({
   validateUrl: jest.fn().mockResolvedValue({ valid: true }),
   ssrfRemediation: jest.fn().mockReturnValue(''),
 }));
 
+jest.mock('../../../src/bruno/fetch-dispatcher', () => ({ buildDispatcher: jest.fn() }));
+
 const mockedValidate = jest.mocked(validateUrl);
+const mockedBuildDispatcher = jest.mocked(buildDispatcher);
 
 function tokenResponse(body: unknown, status = 200): Response {
   return {
@@ -287,5 +291,129 @@ describe('what counts as the same token', () => {
     );
 
     expect([...cache.keys()].join('|')).not.toContain('PLAINTEXT_SECRET');
+  });
+});
+
+describe('how the token request is sent', () => {
+  const CHECKED = ['93.184.216.34', '2606:2800:220:1::1'];
+
+  function pinned(fetchFn: jest.Mock) {
+    const result = {
+      dispatcher: { tag: 'pinned' },
+      fetch: fetchFn as unknown as typeof fetch,
+      close: jest.fn().mockResolvedValue(undefined),
+    };
+    mockedValidate.mockResolvedValue({ valid: true, addresses: CHECKED } as never);
+    mockedBuildDispatcher.mockResolvedValue(result);
+    return result;
+  }
+
+  beforeEach(() => mockedBuildDispatcher.mockReset());
+
+  it('connects to the addresses that were checked, not to a second lookup', async () => {
+    const pinnedFetch = jest.fn().mockResolvedValue(tokenResponse({ access_token: 'AT' }));
+    const dispatcher = pinned(pinnedFetch);
+    const plainFetch = jest.fn();
+
+    const result = await fetchAccessToken(config, plainFetch as never, createTokenCache());
+
+    expect(result).toEqual({ token: 'AT' });
+    expect(mockedBuildDispatcher).toHaveBeenCalledWith({}, 'idp.test', CHECKED);
+    expect(plainFetch).not.toHaveBeenCalled();
+    expect(pinnedFetch.mock.calls[0][1].dispatcher).toBe(dispatcher.dispatcher);
+    expect(dispatcher.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends no dispatcher when there is no address to hold on to', async () => {
+    const fetchFn = jest.fn().mockResolvedValue(tokenResponse({ access_token: 'AT' }));
+
+    await fetchAccessToken(config, fetchFn as never, createTokenCache());
+
+    expect(fetchFn.mock.calls[0][1]).not.toHaveProperty('dispatcher');
+  });
+
+  it.each([301, 302, 303, 307, 308])('does not follow a %d, and says so', async (status) => {
+    const answer = { ...tokenResponse({ access_token: 'AT' }, status), status };
+    const dispatcher = pinned(jest.fn().mockResolvedValue(answer));
+
+    const result = await fetchAccessToken(config, jest.fn() as never, createTokenCache());
+
+    expect((dispatcher.fetch as unknown as jest.Mock).mock.calls[0][1].redirect).toBe('manual');
+    expect(result).toEqual({
+      error:
+        `oauth2 token endpoint answered with a redirect (${status}), which is not followed because ` +
+        'the client credentials would go with it; set the access token URL to the final address',
+    });
+    expect(dispatcher.close).toHaveBeenCalledTimes(1);
+  });
+
+  it('drops the body of a redirect, also when nothing was pinned', async () => {
+    const cancel = jest.fn().mockRejectedValue(new Error('already closed'));
+    const fetchFn = jest.fn().mockResolvedValue({ status: 302, body: { cancel } });
+
+    const result = await fetchAccessToken(config, fetchFn as never, createTokenCache());
+
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(result.error).toContain('answered with a redirect (302)');
+  });
+
+  it.each([300, 304, 399, 400])('takes every 3xx, and nothing else, for a redirect: %d', async (status) => {
+    pinned(jest.fn().mockResolvedValue(tokenResponse({ access_token: 'AT' }, status)));
+
+    const result = await fetchAccessToken(config, jest.fn() as never, createTokenCache());
+
+    expect(result.token).toBe(status === 400 ? 'AT' : undefined);
+  });
+
+  it('gives up after 30 seconds', async () => {
+    const timeout = jest.spyOn(AbortSignal, 'timeout');
+    const expired = Object.assign(new Error('The operation was aborted due to timeout'), {
+      name: 'TimeoutError',
+    });
+    const dispatcher = pinned(jest.fn().mockRejectedValue(expired));
+
+    const result = await fetchAccessToken(config, jest.fn() as never, createTokenCache());
+
+    expect(timeout).toHaveBeenCalledWith(30_000);
+    const [, init] = (dispatcher.fetch as unknown as jest.Mock).mock.calls[0];
+    expect(init.signal).toBe(timeout.mock.results[0]!.value);
+    expect(result.error).toBe(
+      'oauth2 token endpoint gave no complete answer within 30000ms; ' +
+        'this limit is fixed, and settings.timeout does not change it',
+    );
+    expect(dispatcher.close).toHaveBeenCalledTimes(1);
+    timeout.mockRestore();
+  });
+
+  it('reads at most a megabyte of the answer', async () => {
+    const cancel = jest.fn();
+    let sent = 0;
+    const endless = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        sent += 1;
+        controller.enqueue(new Uint8Array(256 * 1024).fill(0x20));
+      },
+      cancel,
+    });
+    pinned(
+      jest.fn().mockResolvedValue({ status: 200, ok: true, headers: new Headers(), body: endless }),
+    );
+
+    const result = await fetchAccessToken(config, jest.fn() as never, createTokenCache());
+
+    expect(result).toEqual({ error: 'oauth2 token endpoint answered with more than 1048576 bytes' });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(sent).toBeLessThan(8);
+  });
+
+  it('reports an answer that breaks off half way', async () => {
+    const dispatcher = pinned(
+      jest.fn().mockResolvedValue({ status: 200, text: () => Promise.reject(new Error('socket hang up')) }),
+    );
+
+    const result = await fetchAccessToken(config, jest.fn() as never, createTokenCache());
+
+    expect(result).toEqual({ error: 'oauth2 token request failed: socket hang up' });
+    expect(dispatcher.close).toHaveBeenCalledTimes(1);
   });
 });

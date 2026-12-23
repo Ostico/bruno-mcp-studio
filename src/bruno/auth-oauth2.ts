@@ -14,12 +14,14 @@
  * applied, which is the honest answer rather than a silent 401.
  *
  * SSRF: the token endpoint is an outbound request to a URL out of the
- * collection, exactly like the request itself, so it goes through the same
- * `validateUrl` gate. Skipping it would have left a hole that the request path
- * closes — a collection could name `http://169.254.169.254/` as its token URL
- * and read the response back through the error message.
+ * collection, exactly like the request itself, so it gets the same treatment:
+ * the `validateUrl` gate, a connection held to the addresses that gate checked,
+ * a deadline and a limit on the answer. A second DNS lookup or a redirect would
+ * each reach an address nobody checked, `http://169.254.169.254/` included.
  */
 import { createHash } from 'node:crypto';
+import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
+import { readBodyCapped } from './response-wrapper.js';
 import { validateUrl } from './url-validator.js';
 import { substitute } from './env-loader.js';
 import { effectiveAuth } from './effective-auth.js';
@@ -44,6 +46,12 @@ export interface TokenOutcome {
   /** Why no token was obtained; reported as a request warning. */
   error?: string;
 }
+
+/** Bruno's file format has no timeout for the token request, so this is fixed. */
+const TOKEN_TIMEOUT_MS = 30_000;
+
+/** Far above any real token answer, which is a few kilobytes. */
+const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
 
 /** Grants that can complete without a human at a browser. */
 const AUTOMATABLE = new Set(['client_credentials', 'password']);
@@ -222,20 +230,48 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
   }
 
   let response: Response;
+  let answer: { text: string; truncated: boolean };
+  let pinned: DispatcherResult | undefined;
   try {
-    response = await fetchFn(config.accessTokenUrl, {
+    pinned = await buildDispatcher({}, new URL(config.accessTokenUrl).hostname, check.addresses);
+    response = await (pinned?.fetch ?? fetchFn)(config.accessTokenUrl, {
       method: 'POST',
       headers,
       body: formBody(config, useHeaderForClient).toString(),
-    });
+      redirect: 'manual',
+      signal: AbortSignal.timeout(TOKEN_TIMEOUT_MS),
+      ...(pinned ? { dispatcher: pinned.dispatcher } : {}),
+    } as RequestInit);
+    if (response.status >= 300 && response.status < 400) {
+      // Nothing else ends it when no dispatcher was built for the request.
+      await response.body?.cancel().catch(() => {});
+      return {
+        error:
+          `oauth2 token endpoint answered with a redirect (${response.status}), which is not followed because ` +
+          'the client credentials would go with it; set the access token URL to the final address',
+      };
+    }
+    answer = await readBodyCapped(response, MAX_TOKEN_RESPONSE_BYTES);
   } catch (error) {
+    if ((error as { name?: unknown } | null)?.name === 'TimeoutError') {
+      return {
+        error:
+          `oauth2 token endpoint gave no complete answer within ${TOKEN_TIMEOUT_MS}ms; ` +
+          'this limit is fixed, and settings.timeout does not change it',
+      };
+    }
     const reason = error instanceof Error ? error.message : String(error);
     return { error: `oauth2 token request failed: ${reason}` };
+  } finally {
+    await pinned?.close();
+  }
+  if (answer.truncated) {
+    return { error: `oauth2 token endpoint answered with more than ${MAX_TOKEN_RESPONSE_BYTES} bytes` };
   }
 
   let payload: unknown;
   try {
-    payload = JSON.parse(await response.text());
+    payload = JSON.parse(answer.text);
   } catch {
     return {
       error: `oauth2 token endpoint returned ${response.status} with a body that is not JSON`,
