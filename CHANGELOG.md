@@ -5,6 +5,127 @@ All notable changes to this project are documented here.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-12-23
+
+### Security
+
+- **The OAuth2 token request gets the same protection as the request it is for.** It connects to the addresses that were
+  checked, does not follow a redirect, waits 30 seconds at most and reads at most 1 MB. A token endpoint that redirects is
+  now reported, and the access token URL has to name the final address.
+- **A gRPC call connects to the address that was checked.** The name was looked up again when the connection opened, and that
+  second answer went unchecked. The authority and the TLS name are still the ones in the request.
+- **A gRPC target such as `012.0.0.1` is refused.** Some systems read a leading zero as octal, so the address that was checked
+  could differ from the one that was called.
+- **A WebSocket peer that floods a session with pings no longer holds up the server.** Pings and pongs were recorded without a
+  limit, and each one cost more than the one before. 1000 of them now end the session with `stop_reason: "bytes"` and a
+  warning, and their size counts towards `maxTranscriptBytes`.
+- **A WebSocket frame above 8 MB fails the session** instead of being held in memory, where up to 100 MB was accepted.
+- **At most 50 redirects are followed.** `settings.maxRedirects` and `req.setMaxRedirects` took any number. A higher one now
+  gives 50 with a warning, and a value that is not a number gives the default of 5. Each hop is closed before the next one
+  opens, instead of all of them at the end.
+- **Dependencies with published security advisories are updated**, among them `undici`, `ws`, `@grpc/grpc-js` and
+  `@modelcontextprotocol/sdk`. The one for `zod` stays: its fix is only in version 4, which is a breaking change.
+
+### Added
+
+- **Collection variables, folder variables and the collection's `.env` now reach requests.** A variable declared in
+  `collection.bru`, `folder.bru`, `opencollection.yml` or `folder.yml`, and `{{process.env.NAME}}` from the `.env` file
+  at the collection root, used to go out as the literal `{{name}}` with a warning. They now resolve on HTTP, gRPC and
+  WebSocket requests, weakest first: collection, environment, folder, request, data row, `bru.setVar`. Root-level
+  post-response variables are evaluated too. Only the `.env` file is read: unlike `bru run`, the environment of the
+  server process is never exposed to a request.
+  Three results can change for an existing collection. A folder variable now overrides a run `variables` entry of the
+  same name, as it does with `bru run --env-var`. A `data` or `dataFile` row now overrides a request's own variable of
+  the same name; before, the request's variable won and every iteration sent the same value.
+  A variable written in terms of another, such as `path: p-{{user}}`, now takes the `user` that wins for that request,
+  including one set by `bru.setVar`; before, it could keep a weaker layer's value while `{{user}}` beside it was right.
+- **AWS Signature v4.** A request, folder or collection with `awsv4` auth is signed as it is sent, after variables,
+  pre-request scripts and cookies, and signed again on a redirect to the same origin. `write_request` writes it with
+  `auth.type: "awsv4"`. Service and region may be left out when an `amazonaws.com` host names them. `profileName` is not
+  read, since it would use the AWS keys of the machine: the run warns and uses the keys in the file, if there are any.
+- **Scripts can `require` two libraries.** `require("crypto-js")` gives hashes, HMAC signatures and AES, for an API that
+  wants its requests signed; `require("tv4")` checks a response against a JSON Schema (draft 4). Any other name throws an
+  error that lists these two, so a script that tests for `require` before using another package now finds it. The libraries run inside the sandbox and add no way out of it.
+- **Scripts can change environment and collection variables for the rest of a run.** `bru.setEnvVar`, `bru.deleteEnvVar`,
+  `bru.deleteAllEnvVars`, `bru.setCollectionVar`, `bru.deleteCollectionVar` and `bru.deleteAllCollectionVars` hold for the
+  group they run in and never write a file. A value keeps its type for scripts, its layer in the order of precedence, and
+  is inserted as text: a `{{name}}` that arrived in a response is not expanded. `captureVariables` can return them.
+- **Scripts can steer a run.** `bru.setNextRequest(name)` jumps to a request of the group, `null` ends it;
+  `bru.runner.skipRequest()` leaves the current request unsent and `bru.runner.stopExecution()` ends the group. Requests
+  not reached are reported as skipped with `skipReason: "script"`. More than 10,000 jumps stop the group with an error.
+- **Scripts can read one variable layer at a time, and remove what they set.** `bru.getCollectionVar`, `getFolderVar`,
+  `getRequestVar` and `getProcessEnv` (the collection's `.env`) each answer for their own layer; `bru.hasVar`,
+  `getAllVars`, `deleteVar` and `deleteAllVars` cover the variables scripts have set. Deleting one brings back the
+  authored value it covered. `bru.getEnvName`, `getCollectionName` and `cwd` say where the script runs.
+- **A pre-request script can set the method, the timeout and the redirect limit, and can replace or remove headers.**
+  Where the request's settings already give a timeout or a redirect limit, the settings win and the result carries a
+  warning.
+- **`req` is available after the response too, in scripts and in assertions**, and shows the request that was sent.
+  New getters: host, path, query string, name, tags, auth mode, path parameters and timeout.
+- **`expect` compares by value**: `.to.deep.equal`, `.to.eql`, `.to.deep.include` and their `not` forms.
+- **`dataFile` takes JSON as well as CSV.** A file named `.json` holding a list of objects gives one iteration per
+  object, as `bru run --json-file-path` does. A nested value is read by its path, `{{user.name}}` or `{{tags[0]}}`, as
+  Bruno reads it, and the whole object or list goes out as JSON text. Every other extension is still read as CSV. A `.json` file used to be
+  parsed as CSV and refused with a message about quotes. A refusal names the line and column, or the row, and never
+  quotes the file.
+- **Scripts know their data row.** `bru.runner.iterationIndex`, `totalIterations` and `iterationData`.
+- **`bru.interpolate`** fills placeholders in a string or an object, including generators such as `{{$guid}}` and paths
+  such as `{{user.tags[0]}}`.
+- **`bru.getTestResults()`** returns the results of the `test()` calls so far.
+- **`res.getUrl()`, `res.getSize()` and `res.setBody()`.**
+
+### Fixed
+
+- **What a pre-request script changed is no longer lost in silence.** A script that ended with almost none of its budget left, or
+  that put a circular object in the body, had all its changes dropped, and the request went out without the headers and body
+  it had set. The changes now have the whole budget to be read, and when they still cannot be read the script fails and the
+  request is not sent. A test script that loses its variables this way gets a warning.
+- **A failed test no longer disappears when the results cannot be read.** A BigInt or a circular object in one `test()` entry
+  emptied the whole list, and the request read as one with nothing to check. It is now a failure that says so.
+- **A script is no longer killed while its changes are still being read.** The worker now has time for the reads that follow
+  the script, so a slow one no longer costs the test results too.
+- **A `.yml` request that inherits its auth gets it.** Bruno writes the auth of `opencollection.yml` and `folder.yml` under
+  `type`, and only `mode` was read, so those requests were sent without a credential, with a warning that no root defined one.
+- **Text captured from a response is never expanded on gRPC and WebSocket requests.** In their post-response and test
+  scripts, a captured value such as `{{api_key}}` inside an environment variable was replaced with the real key. HTTP
+  requests were not affected.
+- **A WebSocket session stays open through a burst of pings.** With `ws` 8.23, which a new install of an earlier version
+  can also get, 61 pings arriving together closed the session with `stop_reason: "closed"` and no warning. Now only the
+  limit of 1000 control frames ends it.
+- **`req.setHeader` replaces a header whatever its case.** Setting `content-type` over an authored `Content-Type` used
+  to send both values in one header. Giving it `null` or
+  `undefined` removes the header.
+- **`bru.setVar(name, undefined)` clears the variable.** It used to be ignored, so a later request kept the value an
+  earlier response had given.
+- **A very large `settings.timeout` no longer stops the scripts of a request.** Close to 2147483647 or above it, every script
+  was ended before it started. A script now gets 5 minutes at most, and a fraction such as `1500.7` is cut to whole
+  milliseconds instead of failing the script.
+- **`bail` holds back the requests of a parallel group that have not started.** With more requests than `maxConcurrency`
+  allows at once, the waiting ones were sent anyway after a failure.
+- **`bru.getEnvVar` returns the resolved value.** An environment variable written as `{{process.env.KEY}}`, or in terms
+  of any other variable, reached a script as that literal text while the URL beside it resolved.
+- **A digest answer uses the variables the pre-request script wrote**, not the values from before it ran.
+- **gRPC and WebSocket requests report a collection or folder file that could not be parsed.** Its settings were
+  skipped without a warning, which only HTTP requests gave.
+- **A request that failed before getting an answer keeps its warnings.** After a refused OAuth2 token, a pre-request
+  script error, a blocked URL or a network error, the result dropped them, so an unresolved variable that caused the
+  failure was never named.
+- **`read_request` no longer says that `oauth2`, `digest` and `inherit` auth are not applied.** They are. The note now
+  appears for what a run really leaves out: `ntlm`, `wsse`, and `oauth2` grants that need a browser.
+
+### Documentation
+
+- **The README lists known limits and deliberate differences from Bruno**, in place of a claim that every divergence was
+  closed. The entry for Bruno's official server describes its published 0.1.0. An edit to a `.yml` request drops YAML
+  comments and writes Bruno's default `settings`; the README now says so.
+- **The README no longer lists `.have.keys` and `.throw` for `expect`.** They were never there: a script that uses one fails
+  with "unknown matcher".
+
+### Internal
+
+- **Mutation testing on pull requests.** StrykerJS runs on the changed lines of `src/` and lists the changes
+  no test notices. The test adequacy gate reads the result (minimum 80%). Nothing about the published package changes.
+
 ## [2.6.0] - 2026-11-20
 
 ### Added

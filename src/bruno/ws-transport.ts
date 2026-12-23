@@ -566,6 +566,11 @@ export async function executeWebsocketRequest(
       // `ws` allows 100 MB, and holds a whole frame in memory before handing it
       // over. Above this one no script could examine it anyway.
       maxPayload: MAX_SCRIPT_TRANSCRIPT_BYTES,
+      // `ws` drops the connection, with no error, once this many of its answers to
+      // pings wait to be written, and its default is 60. The limit on control
+      // frames has to be reached first, because that one says why it ended.
+      // Spread, because the published types do not declare the option.
+      ...{ maxPendingAutoPongs: MAX_CONTROL_FRAMES },
       ...(terms.protocolVersion !== undefined ? { protocolVersion: terms.protocolVersion } : {}),
       // Both branches are load-bearing. `pinnedLookup([])` fails closed with
       // ENOTFOUND by design, and the allowlisted-hostname path returns no addresses

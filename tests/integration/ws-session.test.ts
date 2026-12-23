@@ -16,7 +16,7 @@
 import { mkdtemp, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { WebSocketServer, type WebSocket } from 'ws';
+import { WebSocket, WebSocketServer } from 'ws';
 import { RequestExecutor } from '../../src/bruno/request-executor.js';
 import { TestRunner } from '../../src/bruno/test-runner.js';
 import { resetAllowlistCache } from '../../src/bruno/url-validator.js';
@@ -309,6 +309,54 @@ describe('each bound stops the session and names itself', () => {
       expect(result.websocket?.stop_reason).toBe('bytes');
       expect(result.websocket?.transcript.length).toBeLessThanOrEqual(1001);
       expect(Date.now() - startedAt).toBeLessThan(3000);
+    } finally {
+      await stop(harness);
+    }
+  }, 10000);
+
+  // The library ends a connection on its own, with no error, once enough answers
+  // to pings are waiting to be written. The session would then read as closed by
+  // the peer.
+  it('names the flood when the answers to its pings cannot be written', async () => {
+    const pong = jest.spyOn(WebSocket.prototype, 'pong').mockImplementation(() => {});
+    try {
+      // Spread over time, because the library reads one chunk to its end even after
+      // it has closed the connection, and a single burst fits in one chunk.
+      const harness = await startServer((socket) => {
+        const timer = setInterval(() => {
+          for (let n = 0; n < 100; n += 1) socket.ping();
+        }, 5);
+        socket.on('close', () => clearInterval(timer));
+      });
+      try {
+        const [result] = await run(
+          await collection({ 'bru.bru': bruWs('127.0.0.1', harness.port) }),
+          { maxDurationMs: 5000 },
+        );
+        expect(result.websocket?.stop_reason).toBe('bytes');
+        expect(result.warnings?.join()).toContain('1000 ping and pong frames');
+      } finally {
+        await stop(harness);
+      }
+    } finally {
+      pong.mockRestore();
+    }
+  }, 10000);
+
+  // No answer can be written while the library is still reading the chunk that the
+  // pings came in, so a short burst alone must not count as a flood.
+  it('keeps the session open through a burst of pings', async () => {
+    const harness = await startServer((socket) => {
+      for (let n = 0; n < 100; n += 1) socket.ping();
+      setTimeout(() => socket.send('after the burst'), 100);
+    });
+    try {
+      const [result] = await run(
+        await collection({ 'bru.bru': bruWs('127.0.0.1', harness.port) }),
+        { maxDurationMs: 5000, maxMessages: 1, includePayloads: true },
+      );
+      const transcript = result.websocket?.transcript ?? [];
+      expect(transcript.map((entry) => entry.payload)).toContain('after the burst');
     } finally {
       await stop(harness);
     }
