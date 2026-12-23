@@ -89,6 +89,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Text captured from a response is never expanded on gRPC and WebSocket requests.** In their post-response and test
   scripts, a captured value such as `{{api_key}}` inside an environment variable was replaced with the real key. HTTP
   requests were not affected.
+- **A WebSocket session stays open through a burst of pings.** With `ws` 8.23, which a new install of an earlier version
+  can also get, 61 pings arriving together closed the session with `stop_reason: "closed"` and no warning. Now only the
+  limit of 1000 control frames ends it.
 - **`req.setHeader` replaces a header whatever its case.** Setting `content-type` over an authored `Content-Type` used
   to send both values in one header. Giving it `null` or
   `undefined` removes the header.
