@@ -14,6 +14,7 @@
  * is decidable from the request alone.
  */
 import { isAutomatableGrant } from './auth-oauth2.js';
+import { readOAuth2 } from './oauth2-config.js';
 import { awsCredentials, type AwsCredentials } from './auth-aws4.js';
 import type { YamlAuth } from './types.js';
 
@@ -120,7 +121,7 @@ function refuseOnTransport(
   }
 
   if (mode === 'oauth2') {
-    const grant = String((auth as { grantType?: unknown }).grantType ?? '');
+    const grant = readOAuth2(auth).grantType ?? '';
     if (!isAutomatableGrant(grant)) {
       return {
         outcome: 'refused',
@@ -284,7 +285,7 @@ export function applyAuth(
     }
 
     case 'oauth2': {
-      const grant = String((auth as { grantType?: unknown }).grantType ?? '');
+      const grant = readOAuth2(auth).grantType ?? '';
       if (!isAutomatableGrant(grant)) {
         warnings.push(
           `auth type "oauth2" with grant "${grant || 'unset'}" is not applied: it is defined around redirecting a browser to the provider and catching the redirect back, which this server has no way to do. Fetch the token out of band and set the header in a pre-request script, or use the client_credentials or password grant.`,

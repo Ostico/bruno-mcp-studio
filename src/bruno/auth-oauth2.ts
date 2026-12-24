@@ -25,6 +25,7 @@ import { readBodyCapped } from './response-wrapper.js';
 import { validateUrl } from './url-validator.js';
 import { substitute } from './env-loader.js';
 import { effectiveAuth } from './effective-auth.js';
+import { readOAuth2 } from './oauth2-config.js';
 import type { YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
 
@@ -180,7 +181,7 @@ export async function resolveOAuth2(
     return {};
   }
 
-  const raw = effective as unknown as OAuth2Config;
+  const raw: OAuth2Config = readOAuth2(effective);
   if (!isAutomatableGrant(raw.grantType)) {
     // The unsupported-grant warning belongs with the other auth warnings, which
     // applyAuth already emits; saying it twice would double every report.

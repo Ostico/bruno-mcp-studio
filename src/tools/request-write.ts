@@ -195,12 +195,11 @@ const filenameField = z.string()
 
 const kindField = z.enum(['http', 'websocket', 'grpc'])
   .describe('Transport. Defaults to "http". "websocket" and "grpc" take no method and no '
-    + 'body; their payloads are websocket.messages and grpc.messages. Set only when creating: '
-    + 'an existing request cannot change transport.');
+    + 'body; their payloads are websocket.messages and grpc.messages. Only valid when creating.');
 
 const methodField = z.enum(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'])
-  .describe('Required for kind "http", refused for "websocket" and "grpc", which have no '
-    + 'HTTP method. A gRPC request names its RPC method in grpc.method.');
+  .describe('Required for kind "http", refused for the others. '
+    + 'gRPC names its RPC method in grpc.method.');
 
 const urlField = z.string().min(1, 'URL is required')
   .describe('Required when creating a request. On an existing one it replaces the URL.');
@@ -209,7 +208,8 @@ const headersField = z.record(z.string());
 
 const authField = z.object({
   type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'])
-    .describe('inherit: folder or collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region.'),
+    .describe('inherit: folder or collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region. '
+      + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope.'),
   config: z.record(z.string())
 });
 

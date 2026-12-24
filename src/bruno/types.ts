@@ -3,6 +3,7 @@
  * Based on the Bru markup language specification
  */
 
+import type { OAuth2Fields } from './oauth2-config.js';
 import type { ScriptEffects, ScriptFlow } from './script-effects.js';
 import type { BruGrpc, BruWs, YamlGrpc, YamlWebsocket } from './transport-requests.js';
 import type { SessionOutcome } from './transport-results.js';
@@ -228,15 +229,7 @@ export interface BruAuth {
     username: string;
     password: string;
   };
-  oauth2?: {
-    grantType: 'authorization_code' | 'client_credentials' | 'password';
-    accessTokenUrl?: string;
-    authorizationUrl?: string;
-    clientId?: string;
-    clientSecret?: string;
-    scope?: string;
-    username?: string;
-    password?: string;
+  oauth2?: OAuth2Fields & {
     /** Extra parameters attached to the authorization/token/refresh calls. */
     additionalParameters?: BruOAuth2AdditionalParameters;
   };

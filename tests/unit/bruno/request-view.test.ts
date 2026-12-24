@@ -602,7 +602,9 @@ http:
     ['    grantType: client_credentials', undefined],
     ['    grantType: password', undefined],
     ['    grantType: implicit', 'implicit'],
-    ['    flow: client_credentials', 'unset'],
+    ['    flow: client_credentials', undefined],
+    ['    flow: resource_owner_password_credentials', undefined],
+    ['    flow: implicit', 'implicit'],
     ['', 'unset'],
   ])('says whether a run applies an oauth2 block: %s', (line, grant) => {
     expect(viewYaml(`info:

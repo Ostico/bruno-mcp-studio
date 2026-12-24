@@ -37,7 +37,6 @@ import {
   applyKindAgnosticUpdates,
   applyYamlTransportUpdates,
   assertAuthFitsKind,
-  awsBlock,
   buildBruAuthBlock,
   transportKindToEdit,
   buildBruWebsocketMessages,
@@ -64,7 +63,6 @@ import {
   queryToYamlParams,
   replacePathParams,
   replaceQueryParams,
-  toBruApiKeyPlacement,
   toBruBody,
   toBrunoAuthMode,
   toYamlBody,
@@ -270,13 +268,18 @@ export class RequestBuilder {
           if (updates.headers) {
             yamlHttp.headers = mergeYamlHeaderList(yamlHttp.headers, updates.headers);
           }
-          if (updates.body && updates.body.type !== 'none') {
+          // `none` has no spelling of its own in this format: it is the key not being there.
+          if (updates.body?.type === 'none') {
+            delete yamlHttp.body;
+          } else if (updates.body) {
             yamlHttp.body = toYamlBody(updates.body);
           }
           if (updates.auth?.type === 'inherit') {
             // The bare token, not a mapping: see the same branch on the create path.
             yamlHttp.auth = 'inherit';
-          } else if (updates.auth && updates.auth.type !== 'none') {
+          } else if (updates.auth?.type === 'none') {
+            delete yamlHttp.auth;
+          } else if (updates.auth) {
             // The same builder the create path uses. It used to copy the whole
             // config across under the caller's own spelling of the type, so an
             // edit setting api-key auth wrote `type: api-key` where Bruno writes
@@ -564,34 +567,7 @@ export class RequestBuilder {
     // drop a config-less block on its way out, so this is the intent stated where
     // the decision is rather than left to fall out of an emptiness check.
     if (input.auth && input.auth.type !== 'none' && input.auth.type !== 'inherit') {
-      bruFile.auth = {
-        type: input.auth.type
-      };
-
-      // Configure auth based on type
-      switch (input.auth.type) {
-        case 'bearer':
-          bruFile.auth.bearer = {
-            token: input.auth.config.token || '{{token}}'
-          };
-          break;
-        case 'basic':
-          bruFile.auth.basic = {
-            username: input.auth.config.username || '{{username}}',
-            password: input.auth.config.password || '{{password}}'
-          };
-          break;
-        case 'api-key':
-          bruFile.auth.apikey = {
-            key: input.auth.config.key || 'X-API-Key',
-            value: input.auth.config.value || '{{apiKey}}',
-            placement: toBruApiKeyPlacement(input.auth.config)
-          };
-          break;
-        case 'awsv4':
-          bruFile.auth.awsv4 = awsBlock(input.auth.config);
-          break;
-      }
+      bruFile.auth = buildBruAuthBlock(input.auth.type, input.auth.config);
     }
 
     return bruFile;
@@ -1010,7 +986,10 @@ export class RequestBuilder {
         }
         break;
       case 'awsv4':
-        awsBlock(config);
+      case 'digest':
+      case 'oauth2':
+        // Both writers refuse an incomplete credential, but only after the folder is made.
+        buildBruAuthBlock(authType, config);
         break;
     }
   }

@@ -16,6 +16,7 @@
  * it contacts.
  */
 
+import { assertFields, mergeOAuth2, readOAuth2, toYamlOAuth2 } from './oauth2-config.js';
 import {
   BrunoError,
   type AuthType,
@@ -153,6 +154,25 @@ export function awsBlock(
   return block;
 }
 
+/** The digest credential, a field the caller left out taken from `stored`, the block already in the file. */
+function digestBlock(
+  config: Record<string, string>,
+  stored: { username?: string; password?: string } = {},
+): { username: string; password: string } {
+  assertFields('digest auth', config, ['username', 'password']);
+  const { username, password } = { username: stored.username, password: stored.password, ...config };
+  if (!username || !password) {
+    throw new BrunoError('username and password are required for digest auth', 'VALIDATION_ERROR');
+  }
+  return { username, password };
+}
+
+/** The extra token request parameters Bruno stored, which this server does not write but must not lose. */
+function additionalParametersOf(stored?: BruAuth): Pick<NonNullable<BruAuth['oauth2']>, 'additionalParameters'> {
+  const additionalParameters = stored?.oauth2?.additionalParameters;
+  return additionalParameters ? { additionalParameters } : {};
+}
+
 /** Refuses at write time the auth a run would refuse to send on this kind of request. */
 export function assertAuthFitsKind(kind: string | undefined, auth: CreateRequestInput['auth']): void {
   if (auth?.type === 'awsv4' && (kind === 'grpc' || kind === 'ws')) {
@@ -163,9 +183,8 @@ export function assertAuthFitsKind(kind: string | undefined, auth: CreateRequest
 /**
  * The `.bru` auth block for an authored or edited credential.
  *
- * `type` alone for the modes this dialect stores nothing else for: `oauth2` and
- * `digest` carry their configuration in blocks this writer does not yet author,
- * and writing a half-filled one would look like a credential that is there.
+ * `stored` is the block already in the file: for the modes with many fields, an
+ * edit changes only those it names.
  */
 export function buildBruAuthBlock(type: AuthType, config: Record<string, string>, stored?: BruAuth): BruAuth {
   const auth: BruAuth = { type };
@@ -188,6 +207,12 @@ export function buildBruAuthBlock(type: AuthType, config: Record<string, string>
       break;
     case 'awsv4':
       auth.awsv4 = awsBlock(config, stored?.awsv4);
+      break;
+    case 'digest':
+      auth.digest = digestBlock(config, stored?.digest);
+      break;
+    case 'oauth2':
+      auth.oauth2 = { ...mergeOAuth2(config, stored?.oauth2), ...additionalParametersOf(stored) };
       break;
   }
   return auth;
@@ -219,6 +244,11 @@ export function buildYamlAuthValue(type: AuthType, config: Record<string, string
   } else if (type === 'awsv4') {
     const kept = typeof stored === 'object' && stored.type === 'awsv4' ? stored : undefined;
     Object.assign(auth, awsBlock(config, kept));
+  } else if (type === 'digest') {
+    Object.assign(auth, digestBlock(config, typeof stored === 'object' && stored.type === 'digest' ? stored : undefined));
+  } else if (type === 'oauth2') {
+    const kept = typeof stored === 'object' && stored.type === 'oauth2' ? stored : {};
+    Object.assign(auth, toYamlOAuth2(mergeOAuth2(config, readOAuth2(kept)), kept));
   }
   return auth as YamlAuth;
 }
@@ -365,7 +395,7 @@ export function applyBruTransportUpdates(
     delete bru.auth;
   } else if (updates.auth) {
     block.auth = toBrunoAuthMode(updates.auth.type);
-    bru.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config || {});
+    bru.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config || {}, bru.auth);
   }
 
   if (kind === 'grpc') {
@@ -413,7 +443,7 @@ export function applyYamlTransportUpdates(
     // sending the credential the caller just asked to drop.
     delete block.auth;
   } else if (updates.auth) {
-    block.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config || {});
+    block.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config || {}, block.auth);
   }
 
   if (kind === 'grpc') {

@@ -11,6 +11,7 @@
  */
 
 import { isAutomatableGrant } from './auth-oauth2.js';
+import { readOAuth2 } from './oauth2-config.js';
 import type {
   BruFile,
   BruParam,
@@ -207,7 +208,7 @@ function entry(name: string, value: string, disabled?: boolean): RequestViewEntr
 
 function authNotes(mode: string | undefined, config: Record<string, unknown> | undefined): string[] {
   if (mode === 'oauth2') {
-    const grant = config?.grantType === undefined ? undefined : String(config.grantType);
+    const grant = readOAuth2(config ?? {}).grantType;
     return isAutomatableGrant(grant) ? [] : [
       `oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`,
     ];
