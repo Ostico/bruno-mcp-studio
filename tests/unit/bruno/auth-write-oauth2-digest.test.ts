@@ -11,6 +11,7 @@ import { join } from 'path';
 import { applyAuth } from '../../../src/bruno/auth-apply';
 import { createRequestBuilder } from '../../../src/bruno/request';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
+import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
 import type { AuthType } from '../../../src/bruno/types';
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -305,6 +306,63 @@ it('adds nothing to a .yml block beyond what the edit names', async () => {
   const text = await fs.readFile(join(root, 'r.yml'), 'utf8');
   expect(text).toContain('scope: write');
   expect(text).not.toMatch(/placement|autoFetchToken/);
+});
+
+describe('a nested part of a .yml block', () => {
+  const OWNED = ymlWithAuth(`    flow: authorization_code
+    authorizationUrl: https://id.test/authorize
+    accessTokenUrl: https://id.test/token
+    credentials:
+      clientId: app
+      audience: api
+    resourceOwner:
+      realm: staff
+    scope: read
+    pkce:
+      method: S256
+    tokenConfig:
+      id: credentials
+      placement:
+        header: Bearer
+        extra: x
+      lifetime: 60
+    settings:
+      autoFetchToken: true
+      retries: 2
+`);
+  const editOwned = async (config: Config) => {
+    const root = await collection('yml', { 'r.yml': OWNED });
+    expect(await edit(join(root, 'r.yml'), 'oauth2', config)).toMatchObject({ success: true });
+    return parseYamlRequest(await fs.readFile(join(root, 'r.yml'), 'utf8')).http!.auth;
+  };
+
+  it('keeps what the server has no name for when an edit names another field', async () => {
+    expect(await editOwned({ scope: 'write' })).toEqual({
+      type: 'oauth2',
+      flow: 'authorization_code',
+      authorizationUrl: 'https://id.test/authorize',
+      accessTokenUrl: 'https://id.test/token',
+      credentials: { clientId: 'app', audience: 'api' },
+      resourceOwner: { realm: 'staff' },
+      scope: 'write',
+      pkce: { method: 'S256' },
+      tokenConfig: { id: 'credentials', placement: { header: 'Bearer', extra: 'x' }, lifetime: 60 },
+      settings: { autoFetchToken: true, retries: 2 },
+    });
+  });
+
+  it('keeps the PKCE method when PKCE is switched off, and on again', async () => {
+    expect(await editOwned({ pkce: 'false' })).toMatchObject({ pkce: { method: 'S256', disabled: true } });
+    expect(await editOwned({ pkce: 'true' })).toMatchObject({ pkce: { method: 'S256' } });
+  });
+
+  it('gives way to the edit for the fields the server does know', async () => {
+    expect(await editOwned({ clientId: 'other', autoFetchToken: 'false', credentialsId: 'mine' })).toMatchObject({
+      credentials: { clientId: 'other', audience: 'api' },
+      tokenConfig: { id: 'mine', lifetime: 60 },
+      settings: { autoFetchToken: false, retries: 2 },
+    });
+  });
 });
 
 it('leaves a cleared field out of a .yml block, as Bruno does', async () => {

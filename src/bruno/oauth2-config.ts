@@ -93,6 +93,11 @@ const YAML_KEYS = [
   'resourceOwner', 'scope', 'state', 'pkce', 'tokenConfig', 'settings',
 ];
 
+/** What a part of a stored block holds besides the keys written here. */
+function besides(stored: unknown, written: string[]): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(mapping(stored)).filter(([name]) => !written.includes(name)));
+}
+
 /** The entries that hold a value. Bruno leaves an empty text out of a `.yml` file too. */
 function filled(entries: Record<string, unknown>): Record<string, unknown> {
   return Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined && value !== ''));
@@ -226,8 +231,10 @@ export function assertFields(what: string, config: Record<string, string>, known
 
 /** The block Bruno writes to a `.yml` file, keeping what an older one had besides. */
 export function toYamlOAuth2(fields: OAuth2Fields, stored: Record<string, unknown> = {}): Record<string, unknown> {
-  const owned = new Set([...YAML_KEYS, 'grantType', ...[...GRANTS.values()].flatMap((grant) => grant.fields)]);
-  const others = Object.fromEntries(Object.entries(stored).filter(([name]) => !owned.has(name)));
+  const others = besides(stored, [
+    ...YAML_KEYS, 'grantType', ...[...GRANTS.values()].flatMap((grant) => grant.fields),
+  ]);
+  const pkce = besides(stored.pkce, ['disabled']);
 
   return filled({
     type: 'oauth2',
@@ -238,19 +245,27 @@ export function toYamlOAuth2(fields: OAuth2Fields, stored: Record<string, unknow
     callbackUrl: fields.callbackUrl,
     credentials: filled({
       clientId: fields.clientId, clientSecret: fields.clientSecret, placement: fields.credentialsPlacement,
+      ...besides(stored.credentials, ['clientId', 'clientSecret', 'placement']),
     }),
-    resourceOwner: filled({ username: fields.username, password: fields.password }),
+    resourceOwner: filled({
+      username: fields.username, password: fields.password, ...besides(stored.resourceOwner, ['username', 'password']),
+    }),
     scope: fields.scope,
     state: fields.state,
     ...others,
-    pkce: fields.pkce === undefined ? undefined : fields.pkce ? {} : { disabled: true },
+    pkce: fields.pkce === undefined ? undefined : fields.pkce ? pkce : { ...pkce, disabled: true },
     tokenConfig: {
       id: fields.credentialsId,
-      placement: fields.tokenPlacement === 'url'
-        ? { query: fields.tokenQueryKey }
-        : { header: fields.tokenHeaderPrefix },
+      placement: {
+        ...(fields.tokenPlacement === 'url' ? { query: fields.tokenQueryKey } : { header: fields.tokenHeaderPrefix }),
+        ...besides(mapping(stored.tokenConfig).placement, ['header', 'query']),
+      },
       source: fields.tokenSource,
+      ...besides(stored.tokenConfig, ['id', 'placement', 'source']),
     },
-    settings: filled({ autoFetchToken: fields.autoFetchToken, autoRefreshToken: fields.autoRefreshToken }),
+    settings: filled({
+      autoFetchToken: fields.autoFetchToken, autoRefreshToken: fields.autoRefreshToken,
+      ...besides(stored.settings, ['autoFetchToken', 'autoRefreshToken']),
+    }),
   });
 }
