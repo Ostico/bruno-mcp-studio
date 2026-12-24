@@ -401,6 +401,11 @@ describe('the note about auth that a run refuses to send', () => {
     expect(await noted(kind, [...auth])).toContain('a run refuses to send this request: ');
   });
 
+  it.each(['websocket', 'grpc'])('is there for a %s block in a file without a type, which a run sends by its block', async (block) => {
+    const text = `info:\n  name: r\n${block}:\n  url: ws://api.test\n  auth:\n    type: digest\n    username: u\n    password: p\n`;
+    expect(String((await view(await seedText(await collection('yml'), 'yml', text))).notes)).toContain('a run refuses to send this request: ');
+  });
+
   it.each([['http', NTLM], ['ws', QUERY_KEY], ['http', QUERY_KEY]] as const)('is not there for %s with %j', async (kind, auth) => {
     expect(await noted(kind, [...auth])).not.toContain('refuses');
   });

@@ -10,7 +10,7 @@
  * back to `write_request`.
  */
 
-import { refuseOnTransport } from './auth-apply.js';
+import { refuseOnTransport, type AuthTransport } from './auth-apply.js';
 import { isAutomatableGrant } from './auth-oauth2.js';
 import { readOAuth2, viewOAuth2 } from './oauth2-config.js';
 import { transportKindOf } from './transport-writes.js';
@@ -211,10 +211,10 @@ function entry(name: string, value: string, disabled?: boolean): RequestViewEntr
 function authNotes(
   mode: string | undefined,
   config: Record<string, unknown> | undefined,
-  type: string | undefined,
+  transport: AuthTransport,
 ): string[] {
   if (!mode || mode === 'inherit') return [];
-  const refused = refuseOnTransport({ ...config, type: mode }, transportKindOf(type) ?? 'http');
+  const refused = refuseOnTransport({ ...config, type: mode }, transport);
   if (refused?.outcome === 'refused') return [`a run refuses to send this request: ${refused.reason}`];
   if (mode === 'oauth2') {
     const grant = readOAuth2(config ?? {}).grantType;
@@ -231,7 +231,7 @@ function bruAuthNotes(mode: string | undefined, config: Record<string, unknown> 
   if (!config && mode && mode !== 'none' && mode !== 'inherit') {
     return [`the file has no auth:${mode === 'api-key' ? 'apikey' : mode} block; a run sends the request without a credential`];
   }
-  return authNotes(mode, config, type);
+  return authNotes(mode, config, transportKindOf(type) ?? 'http');
 }
 
 /**
@@ -510,7 +510,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     },
     settings: yaml.settings as Record<string, unknown> | undefined,
     docs: yaml.docs,
-    notes: authNotes(mode, config, yaml.info.type),
+    notes: authNotes(mode, config, yaml.grpc ? 'grpc' : yaml.websocket ? 'ws' : 'http'),
   });
 }
 
