@@ -71,22 +71,29 @@ export function parseYamlForEdit(content: string): unknown {
   return document.toJS();
 }
 
+/** A number as JSON writes it: as the file spells it, or else its value. JSON has no `0123`, no `+5` and no `0xff`. */
+function jsonNumber(source: string): string {
+  // Not through a JavaScript number, which rounds a whole number above 2^53.
+  const bare = source.replace(/^\+/, '').replace(/^(-?)0+(?=\d)/, '$1');
+  return JSON_NUMBER.test(bare) ? bare : JSON.stringify(parseYamlText(source));
+}
+
 /**
  * A structure as JSON text, with every number that `parseYamlForEdit` marked as
- * the file spelled it. JSON cannot write `0123`, so there it is the value, 123.
- * A key of a JSON object is always a text.
+ * the file spelled it. A key of a JSON object is always a text.
  */
 export function toJsonText(value: object, indent?: number): string {
   return JSON.stringify(value, null, indent).replace(
     new RegExp(`"${SPELLED}([^"]*)"(:?)`, 'g'),
     (_, source: string, colon: string) => {
-      if (colon) return `${JSON.stringify(String(parseYamlText(source)))}:`;
-      return JSON_NUMBER.test(source) ? source : JSON.stringify(parseYamlText(source));
+      const number = jsonNumber(source);
+      if (!colon) return number;
+      return /^-?\d+$/.test(number) ? `"${number}":` : `${JSON.stringify(String(parseYamlText(source)))}:`;
     },
   );
 }
 
-/** A written YAML text with every number that `parseYamlForEdit` marked as the file spelled it. */
+/** A text with every number that `parseYamlForEdit` marked as the file spelled it. */
 export function withNumbers(yaml: string): string {
   return yaml.replaceAll(SPELLED, '');
 }

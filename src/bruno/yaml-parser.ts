@@ -1,4 +1,4 @@
-import { parseYamlForEdit, parseYamlText, toJsonText } from './yaml-read.js';
+import { parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from './yaml-read.js';
 import { toHttpMethod, toBodyType } from './parse-guards.js';
 import { normalizeTags } from './meta-tags.js';
 import {
@@ -36,6 +36,7 @@ import type {
 import {
   assertionsFromYaml,
   postResponseVarsFromYaml,
+  serializeVariableValue,
   variablesFromYaml,
 } from './yaml-runtime-blocks.js';
 import {
@@ -246,7 +247,7 @@ function parseBody(raw: unknown): YamlBody | undefined {
       item.selected = part.selected === true;
       return item;
     });
-  } else if (Array.isArray(obj.data)) {
+  } else if (Array.isArray(obj.data) && type !== 'json') {
     // multipart/form-data parts
     data = obj.data.map((entry) => {
       const part = (entry ?? {}) as Record<string, unknown>;
@@ -379,7 +380,7 @@ function parseYamlVarList(raw: unknown): YamlVar[] {
     .map((v) => {
       const entry: YamlVar = {
         name: String(v.name),
-        value: v.value === undefined || v.value === null ? '' : String(v.value),
+        value: serializeVariableValue(v.value),
       };
       if (v.disabled === true) entry.disabled = true;
       if (v.local === true) entry.local = true;
@@ -659,7 +660,12 @@ export function parseYamlRequest(content: string): YamlRequest {
 
 /** The request of a file that is about to be written back with `generateYamlRequest`. */
 export function parseYamlRequestForEdit(content: string): YamlRequest {
-  return requestFrom(safeParse(content, 'request', parseYamlForEdit));
+  try {
+    return requestFrom(safeParse(content, 'request', parseYamlForEdit));
+  } catch (error) {
+    if (error instanceof BrunoError) error.message = withNumbers(error.message);
+    throw error;
+  }
 }
 
 function requestFrom(doc: Record<string, unknown>): YamlRequest {

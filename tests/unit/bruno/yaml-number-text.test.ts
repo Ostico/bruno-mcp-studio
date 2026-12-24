@@ -54,6 +54,16 @@ async function edited(content: string, change: object): Promise<string> {
 /** What an edit reads, with a number that keeps its spelling shown as text. */
 const read = (content: string): unknown => JSON.parse(withNumbers(JSON.stringify(parseYamlForEdit(content))));
 
+it.each([['http:\n', 'http:\n  body:\n    type: 1.10\n'], ['type: http', 'type: 1.10']])(
+  'an error about a number quotes it as the file spells it', async (from, to) => {
+    const root = await fs.mkdtemp(join(tmpdir(), 'yaml-number-'));
+    await fs.writeFile(join(root, 'opencollection.yml'), 'opencollection: 1.0.0\ninfo:\n  name: C\n');
+    await fs.writeFile(join(root, 'r.yml'), request(BASIC).replace(from, to));
+    const { error } = await createRequestBuilder().updateRequest(join(root, 'r.yml'), { url: 'https://api.test/2' });
+    expect(error).toContain('"1.10"');
+  },
+);
+
 describe('parseYamlText', () => {
   it('reads a number as Bruno does, however it is spelled', () => {
     expect(parseYamlText('a: 0123\nb: 1.10\nc: "0123"\n')).toEqual({ a: 123, b: 1.1, c: '0123' });
@@ -138,6 +148,11 @@ describe('parseYamlForEdit', () => {
   it('writes the numbers of a JSON payload as the file spells them, and one that JSON cannot spell by its value', () => {
     const { data } = parseYamlForEdit('type: json\ndata: { a: 1.10, b: [0123, 1e3], c: "1.10" }\n') as { data: object };
     expect(toJsonText(data)).toBe('{"a":1.10,"b":[123,1e3],"c":"1.10"}');
+  });
+
+  it('keeps every digit of a whole number JSON writes another way', () => {
+    const data = parseYamlForEdit('{ a: 00012345678901234567890, b: +9007199254740993, c: -007, d: 0x1F, e: .inf, 9007199254740993: x }');
+    expect(toJsonText(data as object)).toBe('{"a":12345678901234567890,"b":9007199254740993,"c":-7,"d":31,"e":null,"9007199254740993":"x"}');
   });
 
   it('leaves a number that is a key of a JSON payload, where a key is always text', () => {

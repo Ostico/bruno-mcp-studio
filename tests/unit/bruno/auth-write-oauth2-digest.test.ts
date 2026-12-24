@@ -184,9 +184,10 @@ describe.each(FORMATS)('a credential written to a .%s file', (format) => {
       { token: [{ name: 'a', value: 5, sendIn: 'body' }] }, { token: [{ value: 'b', sendIn: 'body' }] },
       { token: [{ name: 'a', value: 'b', sendIn: 'cookie' }] },
       // Bruno has no place for these, so they would be lost.
+      { token: [{ name: 'a', value: 'b', sendIn: 'body', enabled: 'false' }] }, { token: [{ name: 'a', value: 'b', sendIn: 'body', disabled: true }] },
       { token: [{ name: '', value: 'b', sendIn: 'body' }] }, { authorization: [{ name: 'a', value: 'b', sendIn: 'headers' }] },
     ].map((additionalParameters) => ['oauth2', { ...CLIENT, additionalParameters },
-      'additionalParameters of grant client_credentials takes the lists token, refresh, each of { name, value, sendIn }, '
+      'additionalParameters of grant client_credentials takes the lists token, refresh, each of { name, value, sendIn, enabled }, '
         + 'with sendIn one of: headers, queryparams, body'] as const),
     ['oauth2', { ...IMPLICIT, additionalParameters: { token: [{ name: 'a', value: 'b', sendIn: 'body' }] } },
       'additionalParameters of grant implicit takes the lists authorization, each'],
@@ -590,4 +591,10 @@ describe('an additional parameter of the token request', () => {
     expect(error).not.toContain('secret');
     expect(mockFetch).not.toHaveBeenCalled();
   });
+});
+
+it.each(['~a', 'a\tb'])('a parameter named %j is refused for a .bru file, which would read another name', async (name) => {
+  const config = { ...CLIENT, additionalParameters: { token: [{ name, value: 'v', sendIn: 'body' }] } } as never;
+  expect((await create('bru', 'oauth2', config)).error).toContain('a .bru file cannot hold');
+  expect((await create('yml', 'oauth2', config)).success).toBe(true);
 });

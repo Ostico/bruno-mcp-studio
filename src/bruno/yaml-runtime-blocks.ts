@@ -66,7 +66,7 @@ export function splitAssertionValue(raw: string): { operator: string; value?: st
 export function joinAssertionValue(operator: unknown, value: unknown): string {
   const op = operator === undefined || operator === null ? 'eq' : String(operator);
   if (value === undefined || value === null) return op;
-  return `${op} ${String(value)}`;
+  return `${op} ${typeof value === 'object' ? toJsonText(value) : String(value)}`;
 }
 
 /**
@@ -85,7 +85,7 @@ function isTypedValue(value: unknown): value is { type: unknown; data: unknown }
  * pretty-printed JSON rather than `String()`; upstream's
  * `serializeVariableValue` does the same, and it is the other half of L11.
  */
-function serializeVariableValue(value: unknown): string {
+export function serializeVariableValue(value: unknown): string {
   if (value === undefined || value === null) return '';
   if (typeof value === 'object') return toJsonText(value, 2);
   return String(value);
@@ -95,7 +95,7 @@ function serializeVariableValue(value: unknown): string {
 function readVariableValue(raw: unknown): { value: string; dataType?: string } {
   if (!isTypedValue(raw)) return { value: serializeVariableValue(raw) };
 
-  const value = raw.data === undefined || raw.data === null ? '' : String(raw.data);
+  const value = serializeVariableValue(raw.data);
   const type = typeof raw.type === 'string' ? raw.type : 'string';
   return type === 'string' ? { value } : { value, dataType: type };
 }

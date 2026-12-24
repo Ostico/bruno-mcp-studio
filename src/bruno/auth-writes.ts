@@ -6,7 +6,7 @@
  * refused, and so is a credential that is not complete: the file would look
  * right and the request would go out without it.
  */
-import { assertFields, mergeOAuth2, readOAuth2, toYamlOAuth2 } from './oauth2-config.js';
+import { assertFields, keptParameters, mergeOAuth2, readOAuth2, toYamlOAuth2 } from './oauth2-config.js';
 import {
   BrunoError,
   type AuthConfig,
@@ -78,10 +78,14 @@ export function assertFitsBru(fields: object): void {
 export function buildBruAuthBlock(type: AuthType, config: AuthConfig = {}, stored?: BruAuth): BruAuth {
   assertFitsBru(config);
   if (type === 'oauth2') {
-    const { additionalParameters } = stored?.oauth2 ?? {};
-    return {
-      type, oauth2: { ...(additionalParameters && { additionalParameters }), ...mergeOAuth2(config, stored?.oauth2) },
-    };
+    const merged = mergeOAuth2(config, stored?.oauth2);
+    const names = Object.values(merged.additionalParameters ?? {}).flat().map(({ name }) => name);
+    if (names.some((name) => name.startsWith('~') || name.includes('\t'))) {
+      throw new BrunoError('a .bru file cannot hold a parameter name with a tab, or with ~ in front', 'VALIDATION_ERROR');
+    }
+    const additionalParameters = merged.additionalParameters
+      ?? keptParameters(stored?.oauth2?.additionalParameters, stored?.oauth2?.grantType, merged.grantType);
+    return { type, oauth2: { ...merged, ...(additionalParameters && { additionalParameters }) } };
   }
   if (!FIELDS.has(type)) return { type };
 

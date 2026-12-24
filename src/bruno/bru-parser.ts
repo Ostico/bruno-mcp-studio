@@ -138,7 +138,7 @@ export function collectBruExtra(
 
   for (const [key, value] of Object.entries(json)) {
     if (BRU_MODELLED_KEYS.has(key)) continue;
-    // `readOAuth2AdditionalParams` puts these in the auth block, and the writer emits them from there.
+    // `readOAuth2AdditionalParams` reads these.
     if (OAUTH2_PARAM_SOURCES.some((source) => source.key === key)) continue;
     if (!BRU_REEMITTABLE_KEYS.has(key)) {
       // Warnings must go to stderr; stdout carries the MCP JSON-RPC stream.
@@ -552,6 +552,9 @@ export function parseBruRequest(content: string): BruFile {
   const additionalParameters = readOAuth2AdditionalParams(json as Record<string, unknown>);
   if (additionalParameters && bruFile.auth?.oauth2) {
     bruFile.auth.oauth2.additionalParameters = additionalParameters;
+  } else if (additionalParameters) {
+    // Warnings must go to stderr; stdout carries the MCP JSON-RPC stream.
+    console.warn('[bruno-mcp .bru passthrough] Dropping the oauth2 additional parameters: the file has no auth:oauth2 block');
   }
 
   return bruFile;

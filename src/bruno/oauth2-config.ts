@@ -143,9 +143,6 @@ function withTexts(fields: Record<string, unknown>): OAuth2Fields {
 
 /** The oauth2 fields of an auth block from either file format. */
 export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
-  // Only a `.yml` block nests, and one written by hand may have no `flow`.
-  const nests = [auth.credentials, auth.resourceOwner, auth.tokenConfig].some((part) => Object.keys(mapping(part)).length > 0);
-  if (typeof auth.flow !== 'string' && !nests) return withTexts(auth);
 
   const credentials = mapping(auth.credentials);
   const resourceOwner = mapping(auth.resourceOwner);
@@ -153,7 +150,7 @@ export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
   const settings = mapping(auth.settings);
   const placement = mapping(tokenConfig.placement);
 
-  return withTexts({
+  const nested = withTexts({
     grantType: auth.flow === PASSWORD_FLOW ? 'password' : auth.flow,
     authorizationUrl: auth.authorizationUrl,
     accessTokenUrl: auth.accessTokenUrl,
@@ -175,6 +172,8 @@ export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
     autoFetchToken: settings.autoFetchToken,
     autoRefreshToken: settings.autoRefreshToken,
   });
+  // A `.bru` block is flat. A `.yml` one written by hand, without `flow`, can have some of both.
+  return typeof auth.flow === 'string' ? nested : { ...withTexts(auth), ...nested };
 }
 
 /** The lists of extra parameters of an auth block from either file format, under the names of the `.bru` one. */
@@ -217,12 +216,12 @@ function unusedTokenName(fields: Record<string, unknown>): 'tokenHeaderPrefix' |
 /** The extra parameters a caller gives, in the shape `read_request` shows them. */
 function givenParameters(given: unknown, grantType: unknown, taken: string[]): BruOAuth2AdditionalParameters {
   const wrong = typeof given !== 'object' || Array.isArray(given) || Object.entries(mapping(given)).some(([list, listed]) =>
-    !taken.includes(list) || !Array.isArray(listed) || listed.map(mapping).some(({ name, value, sendIn }) =>
-      typeof name !== 'string' || name === '' || typeof value !== 'string'
+    !taken.includes(list) || !Array.isArray(listed) || listed.map(mapping).some(({ name, value, sendIn, enabled = true, ...rest }) =>
+      typeof enabled !== 'boolean' || Object.keys(rest).length > 0 || typeof name !== 'string' || name === '' || typeof value !== 'string'
         || typeof sendIn !== 'string' || !Object.hasOwn(PLACES, sendIn) || (list === 'authorization' && sendIn === 'body')));
   if (wrong) {
     throw new BrunoError(
-      `additionalParameters of grant ${grantType} takes the lists ${taken.join(', ')}, each of { name, value, sendIn }, `
+      `additionalParameters of grant ${grantType} takes the lists ${taken.join(', ')}, each of { name, value, sendIn, enabled }, `
         + `with sendIn one of: ${Object.keys(PLACES).join(', ')}; a name is not empty, and an authorization request has no body`,
       'VALIDATION_ERROR',
     );
@@ -313,6 +312,15 @@ export function assertFields(what: string, config: AuthConfig, known: string[]):
   }
 }
 
+/** The stored lists, without those of requests that a new grant does not make. */
+export function keptParameters<T extends object>(stored: T | undefined, before: unknown, after: unknown): T | undefined {
+  if (!stored || before === after) return stored;
+  const lost = Object.entries(LISTS).filter(([name]) =>
+    !GRANTS.get(after)!.lists.includes(name as keyof BruOAuth2AdditionalParameters)).flat();
+  const kept = Object.entries(stored).filter(([name]) => !lost.includes(name));
+  return kept.length > 0 ? Object.fromEntries(kept) as T : undefined;
+}
+
 /** The extra parameters as a `.yml` file has them. */
 function toYamlParameters(parameters: BruOAuth2AdditionalParameters): Record<string, unknown> {
   return Object.fromEntries(Object.entries(parameters).map(([name, listed]) => [
@@ -331,7 +339,11 @@ export function toYamlOAuth2(fields: WrittenOAuth2, stored: Record<string, unkno
   const others = besides(stored, [
     ...YAML_KEYS, 'grantType', ...[...GRANTS.values()].flatMap((grant) => grant.fields),
   ]);
-  if (fields.additionalParameters) others.additionalParameters = toYamlParameters(fields.additionalParameters);
+  const parameters = fields.additionalParameters
+    ? toYamlParameters(fields.additionalParameters)
+    : keptParameters(stored.additionalParameters as object | undefined, readOAuth2(stored).grantType, fields.grantType);
+  if (parameters) others.additionalParameters = parameters;
+  else delete others.additionalParameters;
   const pkce = besides(stored.pkce, ['disabled']);
   const token = fields.tokenPlacement === 'url' ? { query: fields.tokenQueryKey } : { header: fields.tokenHeaderPrefix };
   // An empty prefix is a token without one, so it stays in the file.

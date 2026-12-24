@@ -296,3 +296,69 @@ it('reading a .bru file with additional parameters does not warn that they would
   expect(warn).not.toHaveBeenCalled();
   warn.mockRestore();
 });
+
+it('a JSON body, a variable or an assertion that holds a structure keeps it', async () => {
+  const text = ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: POST', '  url: https://api.test/x',
+    '  body:', '    type: json', '    data: [1, { a: 2 }]',
+    'runtime:', '  variables:', '    - name: v', '      value: { type: object, data: { p: 1.10 } }',
+    '  assertions:', '    - expression: res.body', '      operator: eq', '      value: { p: 1.10 }', ''].join('\n');
+  const after = await edit(await seedText(await collection('yml'), 'yml', text), { url: 'https://other.test/y' });
+  const { http, runtime } = parseDocument(after).toJS();
+  expect(JSON.parse(http.body.data)).toEqual([1, { a: 2 }]);
+  expect(runtime.variables[0].value.type).toBe('object');
+  for (const value of [runtime.variables[0].value.data, runtime.assertions[0].value]) {
+    expect(JSON.parse(value)).toEqual({ p: 1.1 });
+  }
+});
+
+it('a variable of the older vars block that holds a structure keeps it', async () => {
+  const text = ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/x',
+    'vars:', '  preRequest:', '    - name: old', '      value: { p: 1.10 }', ''].join('\n');
+  const path = await seedText(await collection('yml'), 'yml', text);
+  const after = parseDocument(await edit(path, { url: 'https://other.test/y' })).toJS();
+  const [{ value }] = after.vars?.preRequest ?? after.runtime.variables;
+  expect(JSON.parse(value)).toEqual({ p: 1.1 });
+});
+
+describe('an oauth2 block of a .yml file written by hand, without flow', () => {
+  const block = (...lines: string[]): string => ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: GET',
+    '  url: https://api.test/x', '  auth:', '    type: oauth2', ...lines.map((line) => `    ${line}`), ''].join('\n');
+  const CREDENTIAL = { clientId: 'id', clientSecret: 'secret', accessTokenUrl: 'https://idp.test/token' };
+  const FLAT = Object.entries(CREDENTIAL).map(([name, value]) => `${name}: ${value}`);
+
+  it('keeps its flat fields next to a nested part', async () => {
+    const path = await seedText(await collection('yml'), 'yml', block('grantType: client_credentials', ...FLAT, 'tokenConfig: { id: mine }'));
+    expect(brunoAuth('yml', await edit(path, { auth: { type: 'oauth2', config: { scope: 's' } } })).config)
+      .toMatchObject({ ...CREDENTIAL, scope: 's', credentialsId: 'mine' });
+  });
+
+  it('keeps PKCE and the settings when they are its only nested parts', async () => {
+    const path = await seedText(await collection('yml'), 'yml',
+      block('authorizationUrl: https://idp.test/a', ...FLAT, 'pkce: {}', 'settings: { autoFetchToken: false }'));
+    expect(brunoAuth('yml', await edit(path, { auth: { type: 'oauth2', config: { grantType: 'authorization_code' } } })).config)
+      .toMatchObject({ ...CREDENTIAL, pkce: true, autoFetchToken: false });
+  });
+});
+
+it.each(FORMATS)('a new grant drops the parameters of a request it does not make, in .%s', async (fmt) => {
+  const one = [{ name: 'a', value: 'b', enabled: true, sendIn: 'headers' }];
+  const stored = { ...FULL_OAUTH2.authorization_code, additionalParameters: { authorization: one, token: one } };
+  const path = await seed(await collection(fmt), fmt, brunoItem('http', oauth2Auth(stored)));
+  const change = (config: object): Promise<string> => edit(path, { auth: { type: 'oauth2', config } });
+  const listed = (text: string): string[] => ['authorization', 'token'].filter((name) =>
+    text.includes(fmt === 'yml' ? { authorization: 'authorizationRequest', token: 'accessTokenRequest' }[name]!
+      : { authorization: 'auth_req', token: 'access_token_req' }[name]!));
+
+  expect(listed(await change({ scope: 'x' }))).toEqual(['authorization', 'token']);
+  expect(listed(await change({ grantType: 'client_credentials' }))).toEqual(['token']);
+  expect(listed(await change({ grantType: 'implicit', authorizationUrl: 'https://idp.test/a' }))).toEqual([]);
+});
+
+it('additional parameters without an oauth2 block are reported, because a save drops them', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const path = await seedText(await collection('bru'), 'bru', 'meta {\n  name: r\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://api.test/x\n  body: none\n  auth: none\n}\n\n'
+    + 'auth:oauth2:additional_params:access_token_req:body {\n  a: b\n}\n');
+  await edit(path, { url: 'https://other.test/y' });
+  expect(warn).toHaveBeenCalledWith(expect.stringContaining('additional parameters'));
+  warn.mockRestore();
+});
