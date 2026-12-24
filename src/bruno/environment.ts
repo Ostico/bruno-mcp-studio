@@ -18,7 +18,7 @@ import {
   EnvVariable,
   EnvironmentConflict,
 } from './types.js';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import { detectFormat, type CollectionFormat } from './format-detector.js';
 import { generateYamlEnvironment } from './yaml-generator.js';
 import { parseBruEnvironment, parseBruEnvironmentFile, generateBruEnvironmentFull } from './bru-parser.js';
@@ -134,7 +134,7 @@ function describeExistingVars(
  * and `secret: true`.
  */
 function parseYamlEnvironmentFile(content: string, environmentName: string): EnvFile {
-  const parsed = (parseYaml(content) ?? {}) as Record<string, unknown>;
+  const parsed = (parseYamlText(content) ?? {}) as Record<string, unknown>;
 
   const variables: EnvVariable[] = [];
   if (Array.isArray(parsed.variables)) {
@@ -292,7 +292,7 @@ export class EnvironmentManager {
       const envContent = await fs.readFile(envFilePath, 'utf-8');
 
       if (detection.format === 'yaml') {
-        const parsed = parseYaml(envContent) as Record<string, unknown>;
+        const parsed = parseYamlText(envContent) as Record<string, unknown>;
         const variables: Record<string, string | number | boolean> = {};
         if (Array.isArray(parsed?.variables)) {
           for (const v of parsed.variables as Array<Record<string, unknown>>) {

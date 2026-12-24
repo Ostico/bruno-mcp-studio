@@ -4,7 +4,8 @@
  * Generates YAML file content from typed structures for opencollection format.
  */
 
-import { stringify as yamlStringify, parse as parseYaml } from 'yaml';
+import { stringify as yamlStringify } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import {
   BrunoError,
   type YamlRequest,
@@ -650,7 +651,7 @@ export function removeYamlScript(
 ): string {
   assertYamlScriptType(scriptType);
 
-  const parsed = parseYaml(content) as Record<string, unknown>;
+  const parsed = parseYamlText(content) as Record<string, unknown>;
 
   const runtime = parsed.runtime as Record<string, unknown> | undefined;
   if (!runtime || typeof runtime !== 'object' || !Array.isArray(runtime.scripts)) {
@@ -706,7 +707,7 @@ export function injectYamlScript(
     );
   }
 
-  const parsed = parseYaml(content) as Record<string, unknown>;
+  const parsed = parseYamlText(content) as Record<string, unknown>;
 
   // Ensure runtime.scripts exists
   if (!parsed.runtime || typeof parsed.runtime !== 'object') {

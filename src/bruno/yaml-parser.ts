@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import { toHttpMethod, toBodyType } from './parse-guards.js';
 import { normalizeTags } from './meta-tags.js';
 import {
@@ -64,7 +64,7 @@ function safeParse(content: string, label: string): Record<string, unknown> {
 
   let parsed: unknown;
   try {
-    parsed = parseYaml(content);
+    parsed = parseYamlText(content);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new BrunoError(

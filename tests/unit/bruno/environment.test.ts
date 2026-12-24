@@ -41,13 +41,13 @@ jest.mock('../../../src/bruno/bru-parser.js', () => ({
   generateBruEnvironmentFull: jest.fn(() => 'vars {\n  existing: old\n}\n'),
 }));
 
-jest.mock('yaml', () => ({
-  parse: jest.fn(),
+jest.mock('../../../src/bruno/yaml-read', () => ({
+  parseYamlText: jest.fn(),
 }));
 
 const fs = require('fs').promises;
 const { detectFormat } = require('../../../src/bruno/format-detector.js');
-const { parse: parseYaml } = require('yaml');
+const { parseYamlText: parseYaml } = require('../../../src/bruno/yaml-read');
 const { generateYamlEnvironment } = require('../../../src/bruno/yaml-generator.js');
 const { generateBruEnvironmentFull } = require('../../../src/bruno/bru-parser.js');
 
