@@ -304,6 +304,16 @@ export function applyAuth(
           'the token of the oauth2 auth was sent in the Authorization header: the file puts it in the URL, which a run does not do yet',
         );
       }
+      // No header can hold a line break or a letter outside ASCII. The client would refuse
+      // the whole request, with an error that quotes the token.
+      const unsendable = [['tokenHeaderPrefix', prefix], ['token', token]]
+        .find(([, text]) => !/^[\t\x20-\x7e]*$/.test(text));
+      if (unsendable) {
+        warnings.push(
+          `the ${unsendable[0]} of the oauth2 auth has a character that a header cannot hold; no credential was sent`,
+        );
+        return DONE;
+      }
       // An empty prefix is a choice: some servers want the bare token.
       headers.Authorization = `${prefix} ${token}`.trim();
       authHeaderNames.push('Authorization');

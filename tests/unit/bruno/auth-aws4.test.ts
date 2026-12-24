@@ -436,7 +436,7 @@ describe('awsv4 written by this server', () => {
     expect(await createRequestBuilder().createRequest({
       collectionPath, folder: 'new', name: 'r', method: 'GET', url: 'https://api.test/',
       auth: { type: 'awsv4', config: incomplete as Record<string, string> },
-    })).toEqual({ success: false, error: 'accessKeyId and secretAccessKey are required for awsv4 auth' });
+    })).toEqual({ success: false, error: expect.stringContaining('accessKeyId and secretAccessKey are required for awsv4 auth') });
     expect(await fs.readdir(collectionPath)).toEqual(['bruno.json']);
   });
 });

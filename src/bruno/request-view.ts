@@ -11,7 +11,8 @@
  */
 
 import { isAutomatableGrant } from './auth-oauth2.js';
-import { readOAuth2 } from './oauth2-config.js';
+import { readOAuth2, viewOAuth2 } from './oauth2-config.js';
+import { transportKindOf } from './transport-writes.js';
 import type {
   BruFile,
   BruParam,
@@ -206,7 +207,14 @@ function entry(name: string, value: string, disabled?: boolean): RequestViewEntr
   return disabled ? { name, value, disabled: true } : { name, value };
 }
 
-function authNotes(mode: string | undefined, config: Record<string, unknown> | undefined): string[] {
+function authNotes(
+  mode: string | undefined,
+  config: Record<string, unknown> | undefined,
+  type: string | undefined,
+): string[] {
+  if (transportKindOf(type) && (mode === 'digest' || mode === 'awsv4')) {
+    return [`auth mode "${mode}" is stored in the file but works only for HTTP; a run refuses to send this request`];
+  }
   if (mode === 'oauth2') {
     const grant = readOAuth2(config ?? {}).grantType;
     return isAutomatableGrant(grant) ? [] : [
@@ -288,7 +296,8 @@ function bruAuthConfig(bru: BruFile): Record<string, unknown> | undefined {
   const config = (auth as unknown as Record<string, unknown>)[
     auth.type === 'api-key' ? 'apikey' : auth.type
   ];
-  return config && typeof config === 'object' ? (config as Record<string, unknown>) : undefined;
+  if (!config || typeof config !== 'object') return undefined;
+  return auth.type === 'oauth2' ? viewOAuth2(config as Record<string, unknown>) : (config as Record<string, unknown>);
 }
 
 /** A form-urlencoded pair, in the view's own vocabulary. */
@@ -340,7 +349,8 @@ function fromBru(bru: BruFile, filePath: string): RequestView {
   if (bru.body?.graphql) body.graphql = bru.body.graphql;
   if (bru.body?.file) body.file = bru.body.file;
 
-  const mode = bru.auth?.type ?? bru.http?.auth;
+  // A credential has a block of its own; `inherit` is only a word in the block of the kind.
+  const mode = bru.auth?.type ?? bru.http?.auth ?? bru.ws?.auth ?? bru.grpc?.auth;
 
   return compact({
     filePath,
@@ -386,7 +396,7 @@ function fromBru(bru: BruFile, filePath: string): RequestView {
     },
     settings: bru.settings as Record<string, unknown> | undefined,
     docs: bru.docs,
-    notes: authNotes(mode, bruAuthConfig(bru)),
+    notes: authNotes(mode, bruAuthConfig(bru), bru.meta.type),
   });
 }
 
@@ -438,7 +448,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
   let config: Record<string, unknown> | undefined;
   if (auth && typeof auth !== 'string') {
     const { type: _type, ...rest } = auth;
-    if (Object.keys(rest).length > 0) config = rest;
+    if (Object.keys(rest).length > 0) config = mode === 'oauth2' ? viewOAuth2(rest) : rest;
   }
 
   return compact({
@@ -491,7 +501,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     },
     settings: yaml.settings as Record<string, unknown> | undefined,
     docs: yaml.docs,
-    notes: authNotes(mode, config),
+    notes: authNotes(mode, config, yaml.info.type),
   });
 }
 

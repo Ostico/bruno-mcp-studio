@@ -1,7 +1,7 @@
 /**
- * YAML reads an unquoted `0123` as the number 123. An edit rewrites the whole
- * file, so what the reader changes is changed on disk, in places the caller
- * never named.
+ * YAML reads an unquoted `0123` as the number 123, and that is what a run sends,
+ * as Bruno does. An edit rewrites the whole file, so there the number has to come
+ * back as the file spells it, in places the caller never named.
  */
 import { promises as fs } from 'fs';
 import { tmpdir } from 'os';
@@ -11,7 +11,7 @@ import { loadEnvironment } from '../../../src/bruno/env-loader';
 import { createRequestBuilder } from '../../../src/bruno/request';
 import { injectYamlScript, removeYamlScript } from '../../../src/bruno/yaml-generator';
 import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
-import { parseYamlText } from '../../../src/bruno/yaml-read';
+import { parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from '../../../src/bruno/yaml-read';
 
 const LONG = '12345678901234567890';
 const request = (auth: string): string => `info:
@@ -51,121 +51,139 @@ async function edited(content: string, change: object): Promise<string> {
   return fs.readFile(path, 'utf8');
 }
 
+/** What an edit reads, with a number that keeps its spelling shown as text. */
+const read = (content: string): unknown => JSON.parse(withNumbers(JSON.stringify(parseYamlForEdit(content))));
+
 describe('parseYamlText', () => {
+  it('reads a number as Bruno does, however it is spelled', () => {
+    expect(parseYamlText('a: 0123\nb: 1.10\nc: "0123"\n')).toEqual({ a: 123, b: 1.1, c: '0123' });
+  });
+});
+
+describe('parseYamlForEdit', () => {
   it.each([LONG, '0123', '1.10', '+5', '0xff', '1e3', '-0'])('keeps %s as it is written', (text) => {
-    expect(parseYamlText(`value: ${text}`)).toEqual({ value: text });
+    expect(read(`value: ${text}`)).toEqual({ value: text });
   });
 
   it.each([['12', 12], ['-3', -3], ['1.5', 1.5], ['9007199254740991', 9007199254740991], ['true', true], ['"5"', '5'], ['abc', 'abc']])(
     'reads %s as before', (text, value) => {
-      expect(parseYamlText(`value: ${text}`)).toEqual({ value });
+      expect(read(`value: ${text}`)).toEqual({ value });
     },
   );
 
   it('leaves the numbers that Bruno counts with as numbers', () => {
     const content = 'info:\n  seq: 01\nmeta:\n  seq: 02\n'
       + 'settings:\n  timeout: 1e3\n  maxRedirects: 05\n  keepAliveInterval: 1.0\n  other: 06\n';
-    expect(parseYamlText(content)).toEqual({
+    expect(read(content)).toEqual({
       info: { seq: 1 }, meta: { seq: 2 }, settings: { timeout: 1000, maxRedirects: 5, keepAliveInterval: 1, other: '06' },
     });
   });
 
   it('keeps the same names as text anywhere else', () => {
-    expect(parseYamlText('timeout: 01\nx:\n  seq: 02\n  settings:\n    timeout: 03\n')).toEqual({
+    expect(read('timeout: 01\nx:\n  seq: 02\n  settings:\n    timeout: 03\n')).toEqual({
       timeout: '01', x: { seq: '02', settings: { timeout: '03' } },
     });
   });
 
   it('leaves a number that another field refers to', () => {
-    expect(parseYamlText('a: &t 5e3\nsettings:\n  timeout: *t\n')).toEqual({ a: 5000, settings: { timeout: 5000 } });
+    expect(read('a: &t 5e3\nsettings:\n  timeout: *t\n')).toEqual({ a: 5000, settings: { timeout: 5000 } });
   });
 
   it('leaves the numbers of a mapping that another field refers to', () => {
-    expect(parseYamlText('a: &p { b: 1.10 }\ntype: json\ndata: *p\n')).toEqual({
+    expect(read('a: &p { b: 1.10 }\ntype: json\ndata: *p\n')).toEqual({
       a: { b: 1.1 }, type: 'json', data: { b: 1.1 },
     });
   });
 
-  // These become JSON, where 1.10 is a number and "1.10" is not.
-  it.each(['data', 'value'])('leaves the numbers inside a mapping or a list under %s', (name) => {
-    expect(parseYamlText(`type: json\n${name}:\n  a: 1.10\n  b: [1.0, { c: 1e3 }]\n`)).toEqual({
-      type: 'json', [name]: { a: 1.1, b: [1, { c: 1000 }] },
+  // These become JSON, where 1.10 is a number and 0123 is not valid.
+  it.each(['data', 'value'])('keeps the numbers inside a mapping or a list under %s', (name) => {
+    expect(read(`type: json\n${name}:\n  a: 1.10\n  b: [1.0, { c: 1e3 }]\n`)).toEqual({
+      type: 'json', [name]: { a: '1.10', b: ['1.0', { c: '1e3' }] },
     });
-    expect(parseYamlText(`${name}: [1.10]`)).toEqual({ [name]: [1.1] });
+    expect(read(`${name}: [1.10]`)).toEqual({ [name]: ['1.10'] });
   });
 
-  it('leaves the numbers of a gRPC message and of the data of a WebSocket one', () => {
-    expect(parseYamlText('grpc:\n  message:\n    - title: 01\n      message:\n        a: 1.10\n')).toEqual({
-      grpc: { message: [{ title: '01', message: { a: 1.1 } }] },
+  it('keeps the numbers of a gRPC message and of the data of a WebSocket one', () => {
+    expect(read('grpc:\n  message:\n    - title: 01\n      message:\n        a: 1.10\n')).toEqual({
+      grpc: { message: [{ title: '01', message: { a: '1.10' } }] },
     });
-    expect(parseYamlText('websocket:\n  message:\n    title: 01\n    type: text\n    data:\n      a: 1.10\n')).toEqual({
-      websocket: { message: { title: '01', type: 'text', data: { a: 1.1 } } },
+    expect(read('websocket:\n  message:\n    title: 01\n    type: text\n    data:\n      a: 1.10\n')).toEqual({
+      websocket: { message: { title: '01', type: 'text', data: { a: '1.10' } } },
     });
   });
 
-  it.each(['form-urlencoded', 'form-data', 'multipart-form', 'file'])('keeps a %s field as it is written', (type) => {
-    expect(parseYamlText(`type: ${type}\ndata:\n  - name: 01\n    value: 1.10\n`)).toEqual({
-      type, data: [{ name: '01', value: '1.10' }],
+  it.each(['form-urlencoded', 'form-data', 'multipart-form', 'file'])('keeps the value of a %s field as it is written', (type) => {
+    expect(read(`type: ${type}\ndata:\n  - name: pin\n    value: 1.10\n`)).toEqual({
+      type, data: [{ name: 'pin', value: '1.10' }],
     });
   });
 
   it('keeps the text of a value that names its type', () => {
-    expect(parseYamlText('value:\n  type: string\n  data: 0123\n')).toEqual({ value: { type: 'string', data: '0123' } });
+    expect(read('value:\n  type: string\n  data: 0123\n')).toEqual({ value: { type: 'string', data: '0123' } });
   });
 
   it('keeps a number in a list, and at the top', () => {
-    expect(parseYamlText('- 01\n- 2\n')).toEqual(['01', 2]);
-    expect(parseYamlText('01')).toBe('01');
+    expect(read('- 01\n- 2\n')).toEqual(['01', 2]);
+    expect(read('01')).toBe('01');
   });
 
   it('reads an empty text as null', () => {
-    expect(parseYamlText('')).toBeNull();
+    expect(read('')).toBeNull();
   });
 
   it.each(['a: [', 'a: 1\n---\nb: 2\n'])('throws the error of the yaml library for %j', (content) => {
-    expect(() => parseYamlText(content)).toThrow(expect.objectContaining({ name: 'YAMLParseError' }));
+    expect(() => read(content)).toThrow(expect.objectContaining({ name: 'YAMLParseError' }));
+  });
+
+  it('writes the numbers of a JSON payload as the file spells them, and one that JSON cannot spell by its value', () => {
+    const { data } = parseYamlForEdit('type: json\ndata: { a: 1.10, b: [0123, 1e3], c: "1.10" }\n') as { data: object };
+    expect(toJsonText(data)).toBe('{"a":1.10,"b":[123,1e3],"c":"1.10"}');
+  });
+
+  it('leaves the name of a list entry, which an edit looks entries up by', () => {
+    expect(read('- name: 01\n  value: 01\n')).toEqual([{ name: 1, value: '01' }]);
   });
 });
 
 it('changes no number of a request that the edit does not name', async () => {
-  const written = parseYamlRequest(await edited(request(BASIC), { url: 'https://api.test/2' }));
+  const written = await edited(request(BASIC), { url: 'https://api.test/2' });
 
-  expect(written.http!.headers!.map(({ value }) => value)).toEqual(['0123', '1.10']);
-  expect(written.http!.auth).toEqual({ type: 'basic', username: LONG, password: '0123' });
-  expect(written.settings).toMatchObject({ timeout: 1000, maxRedirects: 5 });
+  for (const line of ['value: 0123', 'value: 1.10', `username: ${LONG}`, 'password: 0123']) {
+    expect(written).toMatch(new RegExp(`${line}$`, 'm'));
+  }
+  expect(parseYamlRequest(written).settings).toMatchObject({ timeout: 1000, maxRedirects: 5 });
 });
 
 it('changes no number of an oauth2 block when an edit names the scope', async () => {
   const written = await edited(request(OAUTH2), { auth: { type: 'oauth2', config: { scope: 'write' } } });
 
-  expect(written).toContain(`clientId: "${LONG}"`);
-  expect(written).toContain('clientSecret: "007"');
+  expect(written).toContain(`clientId: ${LONG}`);
+  expect(written).toContain('clientSecret: 007');
   expect(written).toContain('scope: write');
 });
 
 it('changes no number when a script is added or removed', () => {
   const withScript = injectYamlScript(request(BASIC), 'tests', 'x', 'append');
   for (const content of [withScript, removeYamlScript(withScript, 'tests'), removeYamlScript(request(BASIC), 'tests')]) {
-    expect(content).toContain(`username: "${LONG}"`);
-    expect(content).toContain('password: "0123"');
+    expect(content).toContain(`username: ${LONG}`);
+    expect(content).toContain('password: 0123');
   }
 });
 
-it('changes no number of an environment when another variable is set, and a run gets the same', async () => {
+it('changes no number of an environment when another variable is set', async () => {
   const root = await fs.mkdtemp(join(tmpdir(), 'yaml-number-env-'));
   await fs.writeFile(join(root, 'opencollection.yml'), 'opencollection: 1.0.0\ninfo:\n  name: C\n');
   await fs.mkdir(join(root, 'environments'));
   const path = join(root, 'environments', 'dev.yml');
   await fs.writeFile(path, `name: dev\nvariables:\n  - name: pin\n    value: 0123\n  - name: id\n    value: ${LONG}\n`);
 
-  const before = await loadEnvironment(root, 'dev');
   await createEnvironmentManager().setEnvironmentVariable(root, 'dev', 'other', '2');
 
   const written = await fs.readFile(path, 'utf8');
-  expect(written).toContain('value: "0123"');
-  expect(written).toContain(`value: "${LONG}"`);
-  expect(before.get('pin')).toBe('0123');
-  expect(before.get('id')).toBe(LONG);
+  expect(written).toContain('value: 0123');
+  expect(written).toContain(`value: ${LONG}`);
+  // A run reads the number, before the edit and after it.
+  expect((await loadEnvironment(root, 'dev')).get('pin')).toBe('123');
 });
 
 it('sends the numbers of a JSON body written as a mapping as numbers', () => {

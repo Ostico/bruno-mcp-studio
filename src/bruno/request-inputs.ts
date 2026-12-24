@@ -373,7 +373,7 @@ export function toBrunoAuthMode(type: AuthType | undefined): BruAuthMode {
  * `header` / `query`. Callers may pass either, and the legacy one is translated
  * rather than written through.
  */
-export function toBruApiKeyPlacement(config: Record<string, string>): 'header' | 'queryparams' {
+export function toBruApiKeyPlacement(config: Record<string, unknown>): 'header' | 'queryparams' {
   const raw = config.placement ?? config.in;
   return raw === 'queryparams' || raw === 'query' ? 'queryparams' : 'header';
 }
@@ -388,7 +388,7 @@ export function toBruApiKeyPlacement(config: Record<string, string>): 'header' |
  * branch and the placement is dropped. `.yml` also names the key `placement`,
  * not `in`.
  */
-export function toYamlApiKeyPlacement(config: Record<string, string>): 'header' | 'query' {
+export function toYamlApiKeyPlacement(config: Record<string, unknown>): 'header' | 'query' {
   const raw = config.placement ?? config.in;
   return raw === 'queryparams' || raw === 'query' ? 'query' : 'header';
 }

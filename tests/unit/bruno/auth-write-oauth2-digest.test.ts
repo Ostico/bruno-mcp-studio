@@ -167,12 +167,21 @@ describe.each(FORMATS)('a credential written to a .%s file', (format) => {
     ['oauth2', without(CLIENT, 'clientId'), 'oauth2 auth with grant client_credentials needs accessTokenUrl, clientId'],
     ['oauth2', without(IMPLICIT, 'authorizationUrl'), 'oauth2 auth with grant implicit needs authorizationUrl, clientId'],
     ['oauth2', { ...CLIENT, autoFetchToken: 'yes' }, 'autoFetchToken must be true or false'],
+    ['oauth2', { ...CLIENT, scope: 5 }, 'scope must be a text'],
+    ['digest', { ...DIGEST, password: 5 }, 'password must be a text'],
+    ...[
+      5, [], { tokens: [] }, { token: {} }, { token: [{ name: 'a', value: 'b' }] },
+      { token: [{ name: 'a', value: 5, sendIn: 'body' }] }, { token: [{ value: 'b', sendIn: 'body' }] },
+      { token: [{ name: 'a', value: 'b', sendIn: 'cookie' }] },
+    ].map((additionalParameters) => ['oauth2', { ...CLIENT, additionalParameters },
+      'additionalParameters takes the lists authorization, token, refresh, each of { name, value, sendIn }, '
+        + 'with sendIn one of: '] as const),
     ['oauth2', { ...CLIENT, tokenPlacement: 'body' }, 'tokenPlacement must be one of: header, url'],
     ['oauth2', { ...CLIENT, credentialsPlacement: 'header' }, 'credentialsPlacement must be one of: body, basic_auth_header'],
     ['oauth2', { ...CLIENT, tokenSource: 'x' }, 'tokenSource must be one of: access_token, id_token'],
   ] as const)('is refused, and nothing written, for %s with %j', async (type, config, error) => {
     const { success, error: said, collectionPath } = await create(format, type, config as Config, { folder: 'new' });
-    expect({ success, said }).toEqual({ success: false, said: error });
+    expect({ success, said }).toEqual({ success: false, said: expect.stringContaining(error) });
     expect(await fs.readdir(collectionPath)).toEqual([ROOTS[format][0]]);
   });
 

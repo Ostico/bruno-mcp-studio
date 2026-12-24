@@ -1,4 +1,4 @@
-import { parseYamlText } from './yaml-read.js';
+import { parseYamlForEdit, parseYamlText, toJsonText } from './yaml-read.js';
 import { toHttpMethod, toBodyType } from './parse-guards.js';
 import { normalizeTags } from './meta-tags.js';
 import {
@@ -54,7 +54,7 @@ import {
 import { readTimeoutSetting } from './timeout-setting.js';
 import { graphqlBodyFromYaml, YAML_GRAPHQL_KEYS } from './yaml-graphql-block.js';
 
-function safeParse(content: string, label: string): Record<string, unknown> {
+function safeParse(content: string, label: string, read = parseYamlText): Record<string, unknown> {
   if (!content || !content.trim()) {
     throw new BrunoError(
       `Cannot parse ${label}: input is empty`,
@@ -64,7 +64,7 @@ function safeParse(content: string, label: string): Record<string, unknown> {
 
   let parsed: unknown;
   try {
-    parsed = parseYamlText(content);
+    parsed = read(content);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new BrunoError(
@@ -188,7 +188,7 @@ function parseBodyData(value: unknown, type: BodyType): YamlBody['data'] {
     if (type === 'graphql') return parseGraphqlBody(obj);
     // Bruno stores a JSON body as the raw payload text, not as structure, so
     // serialising is what keeps the two representations interchangeable.
-    if (type === 'json') return JSON.stringify(value, null, 2);
+    if (type === 'json') return toJsonText(value, 2);
   }
 
   throw new BrunoError(
@@ -504,7 +504,7 @@ function parseSettings(raw: unknown): YamlSettings | undefined {
 function messagePayload(data: unknown): string {
   if (data == null) return '';
   if (typeof data === 'string') return data;
-  if (typeof data === 'object') return JSON.stringify(data);
+  if (typeof data === 'object') return toJsonText(data);
   return String(data);
 }
 
@@ -654,7 +654,15 @@ function assertKindMatchesBlocks(
 }
 
 export function parseYamlRequest(content: string): YamlRequest {
-  const doc = safeParse(content, 'request');
+  return requestFrom(safeParse(content, 'request'));
+}
+
+/** The request of a file that is about to be written back with `generateYamlRequest`. */
+export function parseYamlRequestForEdit(content: string): YamlRequest {
+  return requestFrom(safeParse(content, 'request', parseYamlForEdit));
+}
+
+function requestFrom(doc: Record<string, unknown>): YamlRequest {
   const infoRaw = requireSection(doc, 'info', 'request');
 
   // A graphql request lives in its own top-level `graphql:` block upstream, so

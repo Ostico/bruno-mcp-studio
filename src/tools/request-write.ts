@@ -23,6 +23,7 @@ import {
 } from '../bruno/types.js';
 import { validateToolPath, resolveRequestFile } from './tool-path.js';
 import { topologicalSort } from './topological-sort.js';
+import { authRefusal } from '../bruno/auth-check.js';
 import { sanitizeRequestFileName } from '../bruno/request-filename.js';
 import {
   inlineScriptsSchema,
@@ -58,7 +59,7 @@ interface WriteRequestArgs {
   url?: string;
   headers?: Record<string, string>;
   body?: z.infer<typeof requestBodySchema>;
-  auth?: { type: string; config: Record<string, string> };
+  auth?: z.infer<typeof authField>;
   query?: Record<string, string | number | boolean>;
   pathParams?: Record<string, string | number | boolean>;
   assert?: z.infer<typeof assertionEntrySchema>[];
@@ -208,9 +209,9 @@ const headersField = z.record(z.string());
 
 const authField = z.object({
   type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'])
-    .describe('inherit: folder or collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region. '
-      + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope.'),
-  config: z.record(z.string())
+    .describe('inherit: folder/collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region. '
+      + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope, additionalParameters.'),
+  config: z.record(z.unknown())
 });
 
 const queryField = z.record(z.union([z.string(), z.number(), z.boolean()]));
@@ -304,6 +305,10 @@ type ResolvedItem = {
   dependencies: string[];
 };
 
+function modelKind(kind: WriteRequestArgs['kind']): CreateRequestInput['kind'] {
+  return kind === 'websocket' ? 'ws' : kind;
+}
+
 function createInputFrom(
   collectionPath: string,
   name: string,
@@ -316,7 +321,7 @@ function createInputFrom(
     // The tool surface spells the transport out; the model uses the token
     // both dialects' parsers resolve to. Mapped here so the wire name and
     // the on-disk kind can differ without either leaking into the other.
-    kind: args.kind === 'websocket' ? 'ws' : args.kind,
+    kind: modelKind(args.kind),
     grpc: args.grpc,
     method: args.method as HttpMethod | undefined,
     url,
@@ -568,6 +573,25 @@ function orderBatch(resolved: ResolvedItem[]): { order: ResolvedItem[] } | { err
   return { order: sorted.order.map((label) => byLabel.get(label)!) };
 }
 
+/** The first item whose auth the write would refuse, in words, or undefined. */
+async function findRefusedAuth(order: ResolvedItem[], collectionPath: string): Promise<string | undefined> {
+  const edited = new Set<string>();
+  for (const { index, label, target, args } of order) {
+    if (target.mode === 'edit') {
+      // An earlier item may change the credential this one starts from.
+      const file = path.resolve(target.filePath);
+      if (edited.has(file)) continue;
+      edited.add(file);
+    }
+    const refusal = await authRefusal(
+      target.mode === 'edit' ? { filePath: target.filePath } : { collectionPath, kind: modelKind(args.kind) },
+      args.auth,
+    );
+    if (refusal !== undefined) return `Item ${index + 1} (${label}): ${refusal}. Nothing was written.`;
+  }
+  return undefined;
+}
+
 async function writeBatch(
   ctx: ToolContext,
   collectionPath: string | undefined,
@@ -609,6 +633,11 @@ async function writeBatch(
   const ordered = orderBatch(prepared.resolved);
   if ('error' in ordered) {
     return errorResult(ordered.error);
+  }
+
+  const refusedAuth = await findRefusedAuth(ordered.order, collectionPath);
+  if (refusedAuth !== undefined) {
+    return errorResult(refusedAuth);
   }
 
   // Sequential, and with no lock of its own. Two items in one collection share

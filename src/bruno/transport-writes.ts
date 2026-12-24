@@ -16,16 +16,13 @@
  * it contacts.
  */
 
-import { assertFields, mergeOAuth2, readOAuth2, toYamlOAuth2 } from './oauth2-config.js';
+import { assertAuthFitsKind, buildBruAuthBlock, buildYamlAuthValue } from './auth-writes.js';
 import {
   BrunoError,
-  type AuthType,
-  type BruAuth,
   type BruFile,
   type CreateGrpcMessageInput,
   type CreateRequestInput,
   type CreateWebsocketMessageInput,
-  type YamlAuth,
   type YamlRequest,
 } from './types.js';
 import type { BruTransportMessage, YamlRequestMessage } from './transport-requests.js';
@@ -34,9 +31,7 @@ import {
   mergeBruHeaderList,
   mergeRequestSettings,
   mergeYamlHeaderList,
-  toBruApiKeyPlacement,
   toBrunoAuthMode,
-  toYamlApiKeyPlacement,
   varsToBruVarSets,
 } from './request-inputs.js';
 
@@ -134,132 +129,6 @@ export function buildYamlWebsocketMessages(
     if (message.type !== undefined) out.type = message.type;
     return out;
   });
-}
-
-/**
- * The six fields Bruno's own editor writes, an unset one as an empty string.
- *
- * `stored` is the block already in the file: an edit that names only the region
- * must not blank the keys.
- */
-export function awsBlock(
-  config: Record<string, string>,
-  stored: Record<string, unknown> = {},
-): Record<string, string> {
-  const names = ['accessKeyId', 'secretAccessKey', 'sessionToken', 'service', 'region', 'profileName'];
-  const block = Object.fromEntries(names.map((name) => [name, String(config[name] ?? stored[name] ?? '')]));
-  if (!block.accessKeyId || !block.secretAccessKey) {
-    throw new BrunoError('accessKeyId and secretAccessKey are required for awsv4 auth', 'VALIDATION_ERROR');
-  }
-  return block;
-}
-
-/** The digest credential, a field the caller left out taken from `stored`, the block already in the file. */
-function digestBlock(
-  config: Record<string, string>,
-  stored: { username?: string; password?: string } = {},
-): { username: string; password: string } {
-  assertFields('digest auth', config, ['username', 'password']);
-  const { username, password } = { username: stored.username, password: stored.password, ...config };
-  if (!username || !password) {
-    throw new BrunoError('username and password are required for digest auth', 'VALIDATION_ERROR');
-  }
-  return { username, password };
-}
-
-/** The extra token request parameters Bruno stored, which this server does not write but must not lose. */
-function additionalParametersOf(stored?: BruAuth): Pick<NonNullable<BruAuth['oauth2']>, 'additionalParameters'> {
-  const additionalParameters = stored?.oauth2?.additionalParameters;
-  return additionalParameters ? { additionalParameters } : {};
-}
-
-/** Refuses at write time the auth a run would refuse to send on this kind of request. */
-export function assertAuthFitsKind(kind: string | undefined, auth: CreateRequestInput['auth']): void {
-  if (auth?.type === 'awsv4' && (kind === 'grpc' || kind === 'ws')) {
-    throw new BrunoError(`awsv4 auth signs HTTP requests and does not apply to kind \`${kind}\``, 'VALIDATION_ERROR');
-  }
-}
-
-/** Refuses a credential that would end its line early and leave a file nobody can parse. */
-export function assertFitsBru(config: Record<string, string>): void {
-  const broken = Object.keys(config).find((name) => /[\r\n]/.test(config[name]));
-  if (broken !== undefined) {
-    throw new BrunoError(`${broken} has a line break in it, which a .bru file cannot hold`, 'VALIDATION_ERROR');
-  }
-}
-
-/**
- * The `.bru` auth block for an authored or edited credential.
- *
- * `stored` is the block already in the file: for the modes with many fields, an
- * edit changes only those it names.
- */
-export function buildBruAuthBlock(type: AuthType, config: Record<string, string>, stored?: BruAuth): BruAuth {
-  assertFitsBru(config);
-  const auth: BruAuth = { type };
-  switch (type) {
-    case 'bearer':
-      auth.bearer = { token: config.token || '{{token}}' };
-      break;
-    case 'basic':
-      auth.basic = {
-        username: config.username || '{{username}}',
-        password: config.password || '{{password}}',
-      };
-      break;
-    case 'api-key':
-      auth.apikey = {
-        key: config.key || 'X-API-Key',
-        value: config.value || '{{apiKey}}',
-        placement: toBruApiKeyPlacement(config),
-      };
-      break;
-    case 'awsv4':
-      auth.awsv4 = awsBlock(config, stored?.awsv4);
-      break;
-    case 'digest':
-      auth.digest = digestBlock(config, stored?.digest);
-      break;
-    case 'oauth2':
-      auth.oauth2 = { ...mergeOAuth2(config, stored?.oauth2), ...additionalParametersOf(stored) };
-      break;
-  }
-  return auth;
-}
-
-/**
- * The `.yml` auth mapping for an authored or edited credential.
- *
- * Only for the modes that carry one: `inherit` is the bare token and `none` is the
- * absence of the key, both of which the callers handle before reaching here.
- *
- * Each field is written only when the caller supplied it, rather than copying the
- * whole config across, because Bruno omits what was not expressed — `placement`
- * especially, whose presence changes where an API key is sent. A create and an
- * edit of the same credential must produce the same bytes, so both go through
- * this.
- */
-export function buildYamlAuthValue(type: AuthType, config: Record<string, string>, stored?: YamlAuth): YamlAuth {
-  const auth: Record<string, unknown> = { type: toBrunoAuthMode(type) };
-  if (type === 'bearer' && config.token) {
-    auth.token = config.token;
-  } else if (type === 'basic') {
-    if (config.username) auth.username = config.username;
-    if (config.password) auth.password = config.password;
-  } else if (type === 'api-key') {
-    if (config.key) auth.key = config.key;
-    if (config.value) auth.value = config.value;
-    if (config.placement ?? config.in) auth.placement = toYamlApiKeyPlacement(config);
-  } else if (type === 'awsv4') {
-    const kept = typeof stored === 'object' && stored.type === 'awsv4' ? stored : undefined;
-    Object.assign(auth, awsBlock(config, kept));
-  } else if (type === 'digest') {
-    Object.assign(auth, digestBlock(config, typeof stored === 'object' && stored.type === 'digest' ? stored : undefined));
-  } else if (type === 'oauth2') {
-    const kept = typeof stored === 'object' && stored.type === 'oauth2' ? stored : {};
-    Object.assign(auth, toYamlOAuth2(mergeOAuth2(config, readOAuth2(kept)), kept));
-  }
-  return auth as YamlAuth;
 }
 
 /**
@@ -404,7 +273,7 @@ export function applyBruTransportUpdates(
     delete bru.auth;
   } else if (updates.auth) {
     block.auth = toBrunoAuthMode(updates.auth.type);
-    bru.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config || {}, bru.auth);
+    bru.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config, bru.auth);
   }
 
   if (kind === 'grpc') {
@@ -452,7 +321,7 @@ export function applyYamlTransportUpdates(
     // sending the credential the caller just asked to drop.
     delete block.auth;
   } else if (updates.auth) {
-    block.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config || {}, block.auth);
+    block.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config, block.auth);
   }
 
   if (kind === 'grpc') {

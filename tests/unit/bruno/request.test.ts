@@ -36,9 +36,11 @@ jest.mock('../../../src/bruno/bru-parser.js', () => ({
   generateBruRequest: jest.fn(() => 'meta {\n  name: test\n}\n'),
 }));
 
-jest.mock('../../../src/bruno/yaml-parser.js', () => ({
-  parseYamlRequest: jest.fn(),
-}));
+jest.mock('../../../src/bruno/yaml-parser.js', () => {
+  const parseYamlRequest = jest.fn();
+  // One stub for the two readers: they differ only in how a number is spelled.
+  return { parseYamlRequest, parseYamlRequestForEdit: parseYamlRequest };
+});
 
 const fs = require('fs').promises;
 const { detectFormat } = require('../../../src/bruno/format-detector.js');
@@ -476,22 +478,21 @@ describe('RequestBuilder', () => {
       });
     });
 
-    it('should fall back to placeholders when auth config is missing on .bru modify', async () => {
+    it('should refuse an auth without its credential on .bru modify', async () => {
       const { parseBruRequest } = require('../../../src/bruno/bru-parser.js');
       parseBruRequest.mockReturnValueOnce({
         meta: { name: 'Old', type: 'http' },
         http: { method: 'GET', url: 'https://old.com', body: 'none', auth: 'none' },
       });
       fs.readFile.mockResolvedValue('meta { name: old }');
+      const before = generateBruRequest.mock.calls.length;
 
       const result = await builder.updateRequest('/col/test.bru', {
         auth: { type: 'bearer', config: undefined as any },
       });
 
-      expect(result.success).toBe(true);
-      const generated = generateBruRequest.mock.calls.at(-1)[0];
-      expect(generated.auth.type).toBe('bearer');
-      expect(generated.auth.bearer).toEqual({ token: '{{token}}' });
+      expect(result).toEqual({ success: false, error: 'token is required for bearer auth; it takes: token' });
+      expect(generateBruRequest.mock.calls).toHaveLength(before);
     });
 
     it('should set only type for auth: none on .bru modify', async () => {
@@ -538,16 +539,14 @@ describe('RequestBuilder', () => {
       expect(results).toHaveLength(4);
     });
 
-    it('should create auth requests with none type', async () => {
-      detectFormat.mockResolvedValue({ format: 'yaml' });
+    it.each(['none', 'inherit', 'digest', 'api-key', 'awsv4', 'oauth2'] as const)(
+      'should create all four requests with %s type', async (type) => {
+        detectFormat.mockResolvedValue({ format: 'yaml' });
 
-      const results = await builder.createAuthRequests(
-        '/col',
-        'https://api.example.com',
-        'none',
-      );
-      expect(results).toHaveLength(4);
-    });
+        const results = await builder.createAuthRequests('/col', 'https://api.example.com', type);
+        expect(results.map(({ success }) => success)).toEqual([true, true, true, true]);
+      },
+    );
   });
 
   /**

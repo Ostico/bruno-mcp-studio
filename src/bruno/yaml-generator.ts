@@ -5,7 +5,7 @@
  */
 
 import { stringify as yamlStringify } from 'yaml';
-import { parseYamlText } from './yaml-read.js';
+import { parseYamlForEdit, withNumbers } from './yaml-read.js';
 import {
   BrunoError,
   type YamlRequest,
@@ -106,7 +106,7 @@ function stringifyYamlDocument(obj: unknown): string {
     }
     out.push(line);
   }
-  return out.join('\n');
+  return withNumbers(out.join('\n'));
 }
 
 /** The three `runtime.scripts` entry types a .yml request can carry. */
@@ -205,8 +205,9 @@ function stripEmpty(obj: unknown): unknown {
   if (typeof obj === 'object') {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-      // An empty mapping is how Bruno writes PKCE that is on; without the key it is off.
-      const cleaned = stripEmpty(value) ?? (key === 'pkce' && value && !Array.isArray(value) ? {} : undefined);
+      // An empty value means something in an auth block: `pkce: {}` is PKCE that is
+      // on, and `header:` with nothing after it is a token without a prefix.
+      const cleaned = key === 'auth' ? value ?? undefined : stripEmpty(value);
       if (cleaned !== undefined) {
         result[key] = cleaned;
       }
@@ -651,7 +652,7 @@ export function removeYamlScript(
 ): string {
   assertYamlScriptType(scriptType);
 
-  const parsed = parseYamlText(content) as Record<string, unknown>;
+  const parsed = parseYamlForEdit(content) as Record<string, unknown>;
 
   const runtime = parsed.runtime as Record<string, unknown> | undefined;
   if (!runtime || typeof runtime !== 'object' || !Array.isArray(runtime.scripts)) {
@@ -707,7 +708,7 @@ export function injectYamlScript(
     );
   }
 
-  const parsed = parseYamlText(content) as Record<string, unknown>;
+  const parsed = parseYamlForEdit(content) as Record<string, unknown>;
 
   // Ensure runtime.scripts exists
   if (!parsed.runtime || typeof parsed.runtime !== 'object') {

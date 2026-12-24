@@ -18,7 +18,7 @@ import {
   EnvVariable,
   EnvironmentConflict,
 } from './types.js';
-import { parseYamlText } from './yaml-read.js';
+import { parseYamlForEdit, parseYamlText } from './yaml-read.js';
 import { detectFormat, type CollectionFormat } from './format-detector.js';
 import { generateYamlEnvironment } from './yaml-generator.js';
 import { parseBruEnvironment, parseBruEnvironmentFile, generateBruEnvironmentFull } from './bru-parser.js';
@@ -133,8 +133,8 @@ function describeExistingVars(
  * in its own store, never in the file — so it reads back with an empty value
  * and `secret: true`.
  */
-function parseYamlEnvironmentFile(content: string, environmentName: string): EnvFile {
-  const parsed = (parseYamlText(content) ?? {}) as Record<string, unknown>;
+function parseYamlEnvironmentFile(content: string, environmentName: string, read = parseYamlText): EnvFile {
+  const parsed = (read(content) ?? {}) as Record<string, unknown>;
 
   const variables: EnvVariable[] = [];
   if (Array.isArray(parsed.variables)) {
@@ -271,7 +271,7 @@ export class EnvironmentManager {
 
     try {
       return format === 'yaml'
-        ? parseYamlEnvironmentFile(content, '')
+        ? parseYamlEnvironmentFile(content, '', parseYamlForEdit)
         : parseBruEnvironmentFile(content);
     } catch {
       return {};
@@ -335,6 +335,19 @@ export class EnvironmentManager {
    * that gets deleted from the file on the next edit.
    */
   async loadEnvironmentFile(collectionPath: string, environmentName: string): Promise<EnvFile> {
+    return this.readEnvironmentFile(collectionPath, environmentName, parseYamlText);
+  }
+
+  /** The same model, for a caller that writes it back: its numbers are kept as the file spells them. */
+  private async loadEnvironmentForEdit(collectionPath: string, environmentName: string): Promise<EnvFile> {
+    return this.readEnvironmentFile(collectionPath, environmentName, parseYamlForEdit);
+  }
+
+  private async readEnvironmentFile(
+    collectionPath: string,
+    environmentName: string,
+    read: (content: string) => unknown,
+  ): Promise<EnvFile> {
     assertPlainEnvironmentName(environmentName);
     try {
       const detection = await detectFormat(collectionPath);
@@ -343,7 +356,7 @@ export class EnvironmentManager {
       const envContent = await fs.readFile(envFilePath, 'utf-8');
 
       if (detection.format === 'yaml') {
-        return parseYamlEnvironmentFile(envContent, environmentName);
+        return parseYamlEnvironmentFile(envContent, environmentName, read);
       }
 
       return { ...parseBruEnvironmentFile(envContent), name: environmentName };
@@ -369,7 +382,7 @@ export class EnvironmentManager {
     environmentName: string,
   ): Promise<Record<string, unknown> | undefined> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       return envFile.extra;
     } catch {
       return undefined;
@@ -464,7 +477,7 @@ export class EnvironmentManager {
     overrides: Record<string, string | number | boolean>
   ): Promise<FileOperationResult> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const byName = new Map<string, EnvVariable>();
       for (const v of envFile.variables ?? []) byName.set(v.name, v);
 
@@ -678,7 +691,7 @@ export class EnvironmentManager {
     secret?: boolean
   ): Promise<FileOperationResult> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const variables = envFile.variables ?? [];
       const idx = variables.findIndex(v => v.name === key);
       const prev = idx >= 0 ? variables[idx] : undefined;
@@ -738,7 +751,7 @@ export class EnvironmentManager {
     key: string
   ): Promise<FileOperationResult> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const filtered = (envFile.variables ?? []).filter(v => v.name !== key);
 
       return await this.writeEnvironmentVariables(
