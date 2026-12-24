@@ -1,4 +1,4 @@
-import { parse as parseYaml } from 'yaml';
+import { parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from './yaml-read.js';
 import { toHttpMethod, toBodyType } from './parse-guards.js';
 import { normalizeTags } from './meta-tags.js';
 import {
@@ -36,6 +36,7 @@ import type {
 import {
   assertionsFromYaml,
   postResponseVarsFromYaml,
+  serializeVariableValue,
   variablesFromYaml,
 } from './yaml-runtime-blocks.js';
 import {
@@ -54,7 +55,7 @@ import {
 import { readTimeoutSetting } from './timeout-setting.js';
 import { graphqlBodyFromYaml, YAML_GRAPHQL_KEYS } from './yaml-graphql-block.js';
 
-function safeParse(content: string, label: string): Record<string, unknown> {
+function safeParse(content: string, label: string, read = parseYamlText): Record<string, unknown> {
   if (!content || !content.trim()) {
     throw new BrunoError(
       `Cannot parse ${label}: input is empty`,
@@ -64,7 +65,7 @@ function safeParse(content: string, label: string): Record<string, unknown> {
 
   let parsed: unknown;
   try {
-    parsed = parseYaml(content);
+    parsed = read(content);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new BrunoError(
@@ -188,7 +189,7 @@ function parseBodyData(value: unknown, type: BodyType): YamlBody['data'] {
     if (type === 'graphql') return parseGraphqlBody(obj);
     // Bruno stores a JSON body as the raw payload text, not as structure, so
     // serialising is what keeps the two representations interchangeable.
-    if (type === 'json') return JSON.stringify(value, null, 2);
+    if (type === 'json') return toJsonText(value, 2);
   }
 
   throw new BrunoError(
@@ -246,7 +247,7 @@ function parseBody(raw: unknown): YamlBody | undefined {
       item.selected = part.selected === true;
       return item;
     });
-  } else if (Array.isArray(obj.data)) {
+  } else if (Array.isArray(obj.data) && type !== 'json') {
     // multipart/form-data parts
     data = obj.data.map((entry) => {
       const part = (entry ?? {}) as Record<string, unknown>;
@@ -379,7 +380,7 @@ function parseYamlVarList(raw: unknown): YamlVar[] {
     .map((v) => {
       const entry: YamlVar = {
         name: String(v.name),
-        value: v.value === undefined || v.value === null ? '' : String(v.value),
+        value: Array.isArray(v.value) ? String(v.value) : serializeVariableValue(v.value),
       };
       if (v.disabled === true) entry.disabled = true;
       if (v.local === true) entry.local = true;
@@ -504,7 +505,7 @@ function parseSettings(raw: unknown): YamlSettings | undefined {
 function messagePayload(data: unknown): string {
   if (data == null) return '';
   if (typeof data === 'string') return data;
-  if (typeof data === 'object') return JSON.stringify(data);
+  if (typeof data === 'object') return toJsonText(data);
   return String(data);
 }
 
@@ -654,7 +655,20 @@ function assertKindMatchesBlocks(
 }
 
 export function parseYamlRequest(content: string): YamlRequest {
-  const doc = safeParse(content, 'request');
+  return requestFrom(safeParse(content, 'request'));
+}
+
+/** The request of a file that is about to be written back with `generateYamlRequest`. */
+export function parseYamlRequestForEdit(content: string): YamlRequest {
+  try {
+    return requestFrom(safeParse(content, 'request', parseYamlForEdit));
+  } catch (error) {
+    if (error instanceof BrunoError) error.message = withNumbers(error.message);
+    throw error;
+  }
+}
+
+function requestFrom(doc: Record<string, unknown>): YamlRequest {
   const infoRaw = requireSection(doc, 'info', 'request');
 
   // A graphql request lives in its own top-level `graphql:` block upstream, so

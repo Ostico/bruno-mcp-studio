@@ -32,6 +32,7 @@ import { normalizeTags } from './meta-tags.js';
 import { readTimeoutSetting } from './timeout-setting.js';
 import { applyExtraKeys, BRU_META_KEYS, collectExtraKeys } from './extra-keys.js';
 import { toFormUrlEncodedEntries } from './request-inputs.js';
+import { assertFitsBru } from './auth-writes.js';
 
 // The `.bru` environment dialect is a separate module, re-exported here because
 // every caller reaches it through this one.
@@ -137,6 +138,8 @@ export function collectBruExtra(
 
   for (const [key, value] of Object.entries(json)) {
     if (BRU_MODELLED_KEYS.has(key)) continue;
+    // `readOAuth2AdditionalParams` reads these.
+    if (OAUTH2_PARAM_SOURCES.some((source) => source.key === key)) continue;
     if (!BRU_REEMITTABLE_KEYS.has(key)) {
       // Warnings must go to stderr; stdout carries the MCP JSON-RPC stream.
       console.warn(
@@ -549,6 +552,9 @@ export function parseBruRequest(content: string): BruFile {
   const additionalParameters = readOAuth2AdditionalParams(json as Record<string, unknown>);
   if (additionalParameters && bruFile.auth?.oauth2) {
     bruFile.auth.oauth2.additionalParameters = additionalParameters;
+  } else if (additionalParameters) {
+    // Warnings must go to stderr; stdout carries the MCP JSON-RPC stream.
+    console.warn('[bruno-mcp .bru passthrough] Dropping the oauth2 additional parameters: the file has no auth:oauth2 block');
   }
 
   return bruFile;
@@ -679,7 +685,7 @@ function readVarSets(value: unknown): BruVarSets | undefined {
   return sets.req || sets.res ? sets : undefined;
 }
 
-function readOAuth2AdditionalParams(
+export function readOAuth2AdditionalParams(
   json: Record<string, unknown>,
 ): BruOAuth2AdditionalParameters | undefined {
   const result: BruOAuth2AdditionalParameters = {};
@@ -1048,13 +1054,28 @@ export function generateBruRequest(bruFile: BruFile): string {
   applyExtraKeys(json, bruFile.extra, BRU_MODELLED_KEYS);
 
   try {
-    return jsonToBruV2(json);
+    return writeBru(json);
   } catch (err) {
     throw new BrunoError(
       `Failed to generate .bru file: ${err instanceof Error ? err.message : String(err)}`,
       'GENERATE_ERROR',
     );
   }
+}
+
+/**
+ * The text of a `.bru` file.
+ *
+ * Bruno's writer has no form for a credential with a line break in it and would
+ * leave a file nobody can parse. It also wants the extra oauth2 parameters in
+ * another place than Bruno's reader returns them, and drops them otherwise.
+ */
+function writeBru(json: BruLangJson): string {
+  const auth = json.auth as { oauth2?: Record<string, unknown> } | undefined;
+  assertFitsBru(auth ?? {});
+  const additionalParameters = readOAuth2AdditionalParams(json as Record<string, unknown>);
+  if (auth?.oauth2 && additionalParameters) auth.oauth2.additionalParameters = additionalParameters;
+  return jsonToBruV2(json);
 }
 
 /**
@@ -1092,10 +1113,8 @@ export function removeBruScript(
   }
 
   try {
-    return jsonToBruV2(json);
+    return writeBru(json);
   } catch (err) {
-    /* istanbul ignore next -- defensive: json here comes from bruToJsonV2 of valid
-       content with only tests/script fields deleted, so jsonToBruV2 cannot fail */
     throw new BrunoError(
       `Failed to generate .bru file after script removal: ${err instanceof Error ? err.message : String(err)}`,
       'GENERATE_ERROR',
@@ -1151,10 +1170,8 @@ export function injectBruScript(
   }
 
   try {
-    return jsonToBruV2(json);
+    return writeBru(json);
   } catch (err) {
-    /* istanbul ignore next -- defensive: json here comes from bruToJsonV2 of valid
-       content with only string tests/script fields mutated, so jsonToBruV2 cannot fail */
     throw new BrunoError(
       `Failed to generate .bru file after script injection: ${err instanceof Error ? err.message : String(err)}`,
       'GENERATE_ERROR',

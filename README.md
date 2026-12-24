@@ -375,6 +375,8 @@ Notable options:
 - `body.type` — `json`, `text`, `xml`, `sparql`, `graphql`, `form-urlencoded`, `form-data`, `file`, `binary`, `none`
 - `body.type: "form-data"` — multipart uploads, per-part `contentType`, multi-file fields
 - `auth.type` — `bearer`, `basic`, `api-key`, `digest`, `oauth2`, `awsv4`, `inherit`, `none`
+- `auth.config`: the fields of the type. An unknown or missing field is refused, and the error lists those the type takes. An edit changes only the fields it names
+- `auth.config` for `oauth2`: `grantType` (`client_credentials`, `password`, `authorization_code`, `implicit`), `accessTokenUrl`, `clientId`, `clientSecret`, `scope`, and the other fields of the grant under Bruno's names, `additionalParameters` included. `read_request` shows a stored block in the same form
 - `scripts` — inline `pre-request`, `post-response`, `tests` (no separate `add_test_script` call needed)
 - `settings.timeout` — script and request timeout in ms; a script gets 300000 (5 minutes) at most
 

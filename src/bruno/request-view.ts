@@ -10,7 +10,10 @@
  * back to `write_request`.
  */
 
+import { refuseOnTransport, type AuthTransport } from './auth-apply.js';
 import { isAutomatableGrant } from './auth-oauth2.js';
+import { readOAuth2, viewOAuth2 } from './oauth2-config.js';
+import { transportKindOf } from './transport-writes.js';
 import type {
   BruFile,
   BruParam,
@@ -205,15 +208,30 @@ function entry(name: string, value: string, disabled?: boolean): RequestViewEntr
   return disabled ? { name, value, disabled: true } : { name, value };
 }
 
-function authNotes(mode: string | undefined, config: Record<string, unknown> | undefined): string[] {
+function authNotes(
+  mode: string | undefined,
+  config: Record<string, unknown> | undefined,
+  transport: AuthTransport,
+): string[] {
+  if (!mode || mode === 'inherit') return [];
+  const refused = refuseOnTransport({ ...config, type: mode }, transport);
+  if (refused?.outcome === 'refused') return [`a run refuses to send this request: ${refused.reason}`];
   if (mode === 'oauth2') {
-    const grant = config?.grantType === undefined ? undefined : String(config.grantType);
+    const grant = readOAuth2(config ?? {}).grantType;
     return isAutomatableGrant(grant) ? [] : [
       `oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`,
     ];
   }
-  if (!mode || APPLIED_AUTH_MODES.has(mode)) return [];
+  if (APPLIED_AUTH_MODES.has(mode)) return [];
   return [`auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`];
+}
+
+/** A `.bru` file names the mode and holds the credential in two places, and can have the first alone. */
+function bruAuthNotes(mode: string | undefined, config: Record<string, unknown> | undefined, type: string | undefined): string[] {
+  if (!config && mode && mode !== 'none' && mode !== 'inherit') {
+    return [`the file has no auth:${mode === 'api-key' ? 'apikey' : mode} block; a run sends the request without a credential`];
+  }
+  return authNotes(mode, config, transportKindOf(type) ?? 'http');
 }
 
 /**
@@ -287,7 +305,8 @@ function bruAuthConfig(bru: BruFile): Record<string, unknown> | undefined {
   const config = (auth as unknown as Record<string, unknown>)[
     auth.type === 'api-key' ? 'apikey' : auth.type
   ];
-  return config && typeof config === 'object' ? (config as Record<string, unknown>) : undefined;
+  if (!config || typeof config !== 'object') return undefined;
+  return auth.type === 'oauth2' ? viewOAuth2(config as Record<string, unknown>) : (config as Record<string, unknown>);
 }
 
 /** A form-urlencoded pair, in the view's own vocabulary. */
@@ -339,7 +358,8 @@ function fromBru(bru: BruFile, filePath: string): RequestView {
   if (bru.body?.graphql) body.graphql = bru.body.graphql;
   if (bru.body?.file) body.file = bru.body.file;
 
-  const mode = bru.auth?.type ?? bru.http?.auth;
+  // A credential has a block of its own; `inherit` is only a word in the block of the kind.
+  const mode = bru.auth?.type ?? bru.http?.auth ?? bru.ws?.auth ?? bru.grpc?.auth;
 
   return compact({
     filePath,
@@ -385,7 +405,7 @@ function fromBru(bru: BruFile, filePath: string): RequestView {
     },
     settings: bru.settings as Record<string, unknown> | undefined,
     docs: bru.docs,
-    notes: authNotes(mode, bruAuthConfig(bru)),
+    notes: bruAuthNotes(mode, bruAuthConfig(bru), bru.meta.type),
   });
 }
 
@@ -431,12 +451,13 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     }
   }
 
-  const auth = yaml.http?.auth;
+  // The parser refuses a request without any of the three.
+  const auth = (yaml.http ?? yaml.grpc ?? yaml.websocket!).auth;
   const mode = typeof auth === 'string' ? auth : auth?.type;
   let config: Record<string, unknown> | undefined;
   if (auth && typeof auth !== 'string') {
     const { type: _type, ...rest } = auth;
-    if (Object.keys(rest).length > 0) config = rest;
+    if (Object.keys(rest).length > 0) config = mode === 'oauth2' ? viewOAuth2(rest) : rest;
   }
 
   return compact({
@@ -489,7 +510,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     },
     settings: yaml.settings as Record<string, unknown> | undefined,
     docs: yaml.docs,
-    notes: authNotes(mode, config),
+    notes: authNotes(mode, config, yaml.grpc ? 'grpc' : yaml.websocket ? 'ws' : 'http'),
   });
 }
 

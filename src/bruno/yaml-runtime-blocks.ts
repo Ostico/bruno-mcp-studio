@@ -29,6 +29,7 @@
  */
 import { isAssertOperator, isUnaryOperator } from './assert-operators.js';
 import { YamlAssertion, YamlVar } from './types.js';
+import { toJsonText } from './yaml-read.js';
 
 /**
  * Split Bruno's packed `"<operator> <value>"` into upstream's two fields.
@@ -65,7 +66,8 @@ export function splitAssertionValue(raw: string): { operator: string; value?: st
 export function joinAssertionValue(operator: unknown, value: unknown): string {
   const op = operator === undefined || operator === null ? 'eq' : String(operator);
   if (value === undefined || value === null) return op;
-  return `${op} ${String(value)}`;
+  // A list is the text `1,3`, as Bruno reads it: `between` takes its two bounds from that.
+  return `${op} ${typeof value === 'object' && !Array.isArray(value) ? toJsonText(value) : String(value)}`;
 }
 
 /**
@@ -84,9 +86,9 @@ function isTypedValue(value: unknown): value is { type: unknown; data: unknown }
  * pretty-printed JSON rather than `String()`; upstream's
  * `serializeVariableValue` does the same, and it is the other half of L11.
  */
-function serializeVariableValue(value: unknown): string {
+export function serializeVariableValue(value: unknown): string {
   if (value === undefined || value === null) return '';
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  if (typeof value === 'object') return toJsonText(value, 2);
   return String(value);
 }
 
@@ -94,7 +96,7 @@ function serializeVariableValue(value: unknown): string {
 function readVariableValue(raw: unknown): { value: string; dataType?: string } {
   if (!isTypedValue(raw)) return { value: serializeVariableValue(raw) };
 
-  const value = raw.data === undefined || raw.data === null ? '' : String(raw.data);
+  const value = serializeVariableValue(raw.data);
   const type = typeof raw.type === 'string' ? raw.type : 'string';
   return type === 'string' ? { value } : { value, dataType: type };
 }

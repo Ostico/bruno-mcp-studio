@@ -26,6 +26,7 @@ import {
   BruFileError,
   HttpMethod,
   AuthType,
+  AuthConfig,
   BodyType
 } from './types.js';
 import type {
@@ -36,22 +37,19 @@ import {
   applyBruTransportUpdates,
   applyKindAgnosticUpdates,
   applyYamlTransportUpdates,
-  assertAuthFitsKind,
-  awsBlock,
-  buildBruAuthBlock,
   transportKindToEdit,
   buildBruWebsocketMessages,
   buildGrpcMessages,
-  buildYamlAuthValue,
   buildYamlWebsocketMessages,
 } from './transport-writes.js';
+import { assertAuthFitsKind, assertFitsBru, buildBruAuthBlock, buildYamlAuthValue } from './auth-writes.js';
 import { detectFormat } from './format-detector.js';
 import type { CollectionFormat } from './format-detector.js';
 import { createWriter, normalizeScriptType } from './format-factory.js';
 
 import { generateYamlRequest } from './yaml-generator.js';
 import { parseBruRequest, generateBruRequest } from './bru-parser.js';
-import { parseYamlRequest } from './yaml-parser.js';
+import { parseYamlRequest, parseYamlRequestForEdit } from './yaml-parser.js';
 import {
   assertionsToBru,
   assertionsToYaml,
@@ -64,7 +62,6 @@ import {
   queryToYamlParams,
   replacePathParams,
   replaceQueryParams,
-  toBruApiKeyPlacement,
   toBruBody,
   toBrunoAuthMode,
   toYamlBody,
@@ -72,6 +69,22 @@ import {
   varsToYamlVars,
   yamlBodyToBruBody,
 } from './request-inputs.js';
+
+const USER = { username: '{{username}}', password: '{{password}}' };
+/** A credential of each type with a variable in every field. `inherit` takes none of its own. */
+const AUTH_PLACEHOLDERS: Record<AuthType, AuthConfig> = {
+  none: {},
+  inherit: {},
+  bearer: { token: '{{token}}' },
+  basic: USER,
+  digest: USER,
+  'api-key': { key: '{{apiKeyName}}', value: '{{apiKey}}' },
+  awsv4: { accessKeyId: '{{accessKeyId}}', secretAccessKey: '{{secretAccessKey}}' },
+  oauth2: {
+    grantType: 'client_credentials', accessTokenUrl: '{{accessTokenUrl}}',
+    clientId: '{{clientId}}', clientSecret: '{{clientSecret}}',
+  },
+};
 
 export class RequestBuilder {
 
@@ -86,6 +99,7 @@ export class RequestBuilder {
       // Detect collection format
       const detection = await detectFormat(input.collectionPath);
       const isYaml = detection.format === 'yaml';
+      if (!isYaml) assertFitsBru(input.auth?.config ?? {});
       const filePath = this.getRequestFilePath(input, isYaml ? '.yml' : '.bru');
       // After format detection, so a collection that does not exist is reported as
       // that rather than as an unreadable proto root.
@@ -247,7 +261,7 @@ export class RequestBuilder {
 
       if (isYamlRequestFile(filePath)) {
         const content = await fs.readFile(filePath, 'utf-8');
-        const yamlReq = parseYamlRequest(content);
+        const yamlReq = parseYamlRequestForEdit(content);
 
         // Kind-agnostic updates apply to every kind: refusing them would make a
         // grpc or ws request uneditable, which is the same data problem from the
@@ -270,19 +284,26 @@ export class RequestBuilder {
           if (updates.headers) {
             yamlHttp.headers = mergeYamlHeaderList(yamlHttp.headers, updates.headers);
           }
-          if (updates.body && updates.body.type !== 'none') {
+          // `none` has no spelling of its own in this format: it is the key not being there.
+          if (updates.body?.type === 'none') {
+            delete yamlHttp.body;
+          } else if (updates.body) {
             yamlHttp.body = toYamlBody(updates.body);
           }
+          // This format has a kind of its own for graphql, with no place for another body.
+          if (updates.body && updates.body.type !== 'graphql') yamlReq.info.type = 'http';
           if (updates.auth?.type === 'inherit') {
             // The bare token, not a mapping: see the same branch on the create path.
             yamlHttp.auth = 'inherit';
-          } else if (updates.auth && updates.auth.type !== 'none') {
+          } else if (updates.auth?.type === 'none') {
+            delete yamlHttp.auth;
+          } else if (updates.auth) {
             // The same builder the create path uses. It used to copy the whole
             // config across under the caller's own spelling of the type, so an
             // edit setting api-key auth wrote `type: api-key` where Bruno writes
             // `apikey` — a mode its reader does not match, on a request that had
             // just been told to authenticate.
-            yamlHttp.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config || {}, yamlHttp.auth);
+            yamlHttp.auth = buildYamlAuthValue(updates.auth.type, updates.auth.config, yamlHttp.auth);
           }
           if (updates.query) {
             yamlHttp.params = replaceQueryParams(
@@ -385,13 +406,8 @@ export class RequestBuilder {
         url: `${baseUrl}/auth/profile`,
         auth: authType !== 'none' ? {
           type: authType,
-          // inherit takes no credential of its own; the basic-style fallback below
-          // would attach a username and password to a mode that has nowhere to put
-          // them, describing the request as something it is not.
-          config: authType === 'inherit' ? {}
-            : authType === 'bearer' ? { token: '{{token}}' }
-              : { username: '{{username}}', password: '{{password}}' }
-        } as { type: AuthType; config: Record<string, string> } : undefined,
+          config: AUTH_PLACEHOLDERS[authType],
+        } : undefined,
         sequence: 2
       },
       {
@@ -415,13 +431,8 @@ export class RequestBuilder {
         url: `${baseUrl}/auth/logout`,
         auth: authType !== 'none' ? {
           type: authType,
-          // inherit takes no credential of its own; the basic-style fallback below
-          // would attach a username and password to a mode that has nowhere to put
-          // them, describing the request as something it is not.
-          config: authType === 'inherit' ? {}
-            : authType === 'bearer' ? { token: '{{token}}' }
-              : { username: '{{username}}', password: '{{password}}' }
-        } as { type: AuthType; config: Record<string, string> } : undefined,
+          config: AUTH_PLACEHOLDERS[authType],
+        } : undefined,
         sequence: 4
       }
     ];
@@ -564,34 +575,7 @@ export class RequestBuilder {
     // drop a config-less block on its way out, so this is the intent stated where
     // the decision is rather than left to fall out of an emptiness check.
     if (input.auth && input.auth.type !== 'none' && input.auth.type !== 'inherit') {
-      bruFile.auth = {
-        type: input.auth.type
-      };
-
-      // Configure auth based on type
-      switch (input.auth.type) {
-        case 'bearer':
-          bruFile.auth.bearer = {
-            token: input.auth.config.token || '{{token}}'
-          };
-          break;
-        case 'basic':
-          bruFile.auth.basic = {
-            username: input.auth.config.username || '{{username}}',
-            password: input.auth.config.password || '{{password}}'
-          };
-          break;
-        case 'api-key':
-          bruFile.auth.apikey = {
-            key: input.auth.config.key || 'X-API-Key',
-            value: input.auth.config.value || '{{apiKey}}',
-            placement: toBruApiKeyPlacement(input.auth.config)
-          };
-          break;
-        case 'awsv4':
-          bruFile.auth.awsv4 = awsBlock(input.auth.config);
-          break;
-      }
+      bruFile.auth = buildBruAuthBlock(input.auth.type, input.auth.config);
     }
 
     return bruFile;
@@ -886,6 +870,7 @@ export class RequestBuilder {
     if (updates.body) {
       httpBlock.body = updates.body.type;
       updated.body = toBruBody(updates.body);
+      if (updates.body.type !== 'none') updated.meta.type = updates.body.type === 'graphql' ? 'graphql' : 'http';
     }
 
     if (updates.auth?.type === 'inherit') {
@@ -900,7 +885,7 @@ export class RequestBuilder {
       // the same function the creation path uses so the persisted shape is
       // identical either way.
       httpBlock.auth = toBrunoAuthMode(updates.auth.type);
-      updated.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config || {}, updated.auth);
+      updated.auth = buildBruAuthBlock(updates.auth.type, updates.auth.config, updated.auth);
     }
 
     return updated;
@@ -984,34 +969,9 @@ export class RequestBuilder {
 
     assertAuthFitsKind(input.kind, input.auth);
     // Validate auth configuration if provided
-    if (input.auth && input.auth.type !== 'none') {
-      this.validateAuthConfig(input.auth.type, input.auth.config);
-    }
-  }
-
-  /**
-   * Validate authentication configuration
-   */
-  private validateAuthConfig(authType: AuthType, config: Record<string, string>): void {
-    switch (authType) {
-      case 'bearer':
-        if (!config.token) {
-          throw new BrunoError('Bearer token is required', 'VALIDATION_ERROR');
-        }
-        break;
-      case 'basic':
-        if (!config.username || !config.password) {
-          throw new BrunoError('Username and password are required for basic auth', 'VALIDATION_ERROR');
-        }
-        break;
-      case 'api-key':
-        if (!config.key || !config.value) {
-          throw new BrunoError('Key and value are required for API key auth', 'VALIDATION_ERROR');
-        }
-        break;
-      case 'awsv4':
-        awsBlock(config);
-        break;
+    if (input.auth && !['none', 'inherit'].includes(input.auth.type)) {
+      // The writers refuse the same credential, but only after the folder is made.
+      buildYamlAuthValue(input.auth.type, input.auth.config);
     }
   }
 

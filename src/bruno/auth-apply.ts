@@ -14,6 +14,7 @@
  * is decidable from the request alone.
  */
 import { isAutomatableGrant } from './auth-oauth2.js';
+import { readOAuth2 } from './oauth2-config.js';
 import { awsCredentials, type AwsCredentials } from './auth-aws4.js';
 import type { YamlAuth } from './types.js';
 
@@ -82,7 +83,7 @@ const HEADER_MODES = new Set(['bearer', 'basic', 'api-key', 'apikey', 'oauth2'])
  * bare failure cannot. Only reached for `grpc` and `ws`; the HTTP dispositions
  * are left exactly as they were, warnings included.
  */
-function refuseOnTransport(
+export function refuseOnTransport(
   auth: Exclude<YamlAuth, 'inherit'>,
   transport: AuthTransport,
 ): AuthDisposition | undefined {
@@ -120,7 +121,7 @@ function refuseOnTransport(
   }
 
   if (mode === 'oauth2') {
-    const grant = String((auth as { grantType?: unknown }).grantType ?? '');
+    const grant = readOAuth2(auth).grantType ?? '';
     if (!isAutomatableGrant(grant)) {
       return {
         outcome: 'refused',
@@ -284,7 +285,8 @@ export function applyAuth(
     }
 
     case 'oauth2': {
-      const grant = String((auth as { grantType?: unknown }).grantType ?? '');
+      const fields = readOAuth2(auth);
+      const grant = fields.grantType ?? '';
       if (!isAutomatableGrant(grant)) {
         warnings.push(
           `auth type "oauth2" with grant "${grant || 'unset'}" is not applied: it is defined around redirecting a browser to the provider and catching the redirect back, which this server has no way to do. Fetch the token out of band and set the header in a pre-request script, or use the client_credentials or password grant.`,
@@ -295,7 +297,25 @@ export function applyAuth(
         // The fetch failed; the reason is already a warning from the caller.
         return DONE;
       }
-      headers.Authorization = `Bearer ${token}`;
+      let prefix = subst(fields.tokenHeaderPrefix ?? 'Bearer').trim();
+      if (fields.tokenPlacement === 'url') {
+        prefix = 'Bearer';
+        warnings.push(
+          'the token of the oauth2 auth was sent in the Authorization header: the file puts it in the URL, which a run does not do yet',
+        );
+      }
+      // No header can hold a line break or a letter outside ASCII. The client would refuse
+      // the whole request, with an error that quotes the token.
+      const unsendable = [['tokenHeaderPrefix', prefix], ['token', token]]
+        .find(([, text]) => !/^[\t\x20-\x7e]*$/.test(text));
+      if (unsendable) {
+        warnings.push(
+          `the ${unsendable[0]} of the oauth2 auth has a character that a header cannot hold; no credential was sent`,
+        );
+        return DONE;
+      }
+      // An empty prefix is a choice: some servers want the bare token.
+      headers.Authorization = `${prefix} ${token}`.trim();
       authHeaderNames.push('Authorization');
       return DONE;
     }
