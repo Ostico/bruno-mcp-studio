@@ -66,7 +66,8 @@ export function splitAssertionValue(raw: string): { operator: string; value?: st
 export function joinAssertionValue(operator: unknown, value: unknown): string {
   const op = operator === undefined || operator === null ? 'eq' : String(operator);
   if (value === undefined || value === null) return op;
-  return `${op} ${typeof value === 'object' ? toJsonText(value) : String(value)}`;
+  // A list is the text `1,3`, as Bruno reads it: `between` takes its two bounds from that.
+  return `${op} ${typeof value === 'object' && !Array.isArray(value) ? toJsonText(value) : String(value)}`;
 }
 
 /**

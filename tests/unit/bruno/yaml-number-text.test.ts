@@ -151,8 +151,8 @@ describe('parseYamlForEdit', () => {
   });
 
   it('keeps every digit of a whole number JSON writes another way', () => {
-    const data = parseYamlForEdit('{ a: 00012345678901234567890, b: +9007199254740993, c: -007, d: 0x1F, e: .inf, 9007199254740993: x }');
-    expect(toJsonText(data as object)).toBe('{"a":12345678901234567890,"b":9007199254740993,"c":-7,"d":31,"e":null,"9007199254740993":"x"}');
+    const data = parseYamlForEdit('{ a: 00012345678901234567890, b: +9007199254740993, c: -007, d: 0x1F, e: .inf, 9007199254740993: x, -0: y }');
+    expect(toJsonText(data as object)).toBe('{"a":12345678901234567890,"b":9007199254740993,"c":-7,"d":31,"e":null,"9007199254740993":"x","0":"y"}');
   });
 
   it('leaves a number that is a key of a JSON payload, where a key is always text', () => {

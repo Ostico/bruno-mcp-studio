@@ -88,7 +88,7 @@ export function toJsonText(value: object, indent?: number): string {
     (_, source: string, colon: string) => {
       const number = jsonNumber(source);
       if (!colon) return number;
-      return /^-?\d+$/.test(number) ? `"${number}":` : `${JSON.stringify(String(parseYamlText(source)))}:`;
+      return /^-?[1-9]\d*$/.test(number) ? `"${number}":` : `${JSON.stringify(String(parseYamlText(source)))}:`;
     },
   );
 }

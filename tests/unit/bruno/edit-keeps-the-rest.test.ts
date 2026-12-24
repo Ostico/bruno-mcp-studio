@@ -3,6 +3,7 @@
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { parseDocument, isScalar, visit } from 'yaml';
+import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
 import {
   FORMATS, FULL_OAUTH2, type Fmt, type Kind,
   brunoAuth, brunoItem, brunoRead, brunoText, builder, cleanUp, collection, edit, oauth2Auth, read, seed, seedText, withoutUids,
@@ -362,3 +363,15 @@ it('additional parameters without an oauth2 block are reported, because a save d
   expect(warn).toHaveBeenCalledWith(expect.stringContaining('additional parameters'));
   warn.mockRestore();
 });
+
+it.each([['between', '[1, 3]', '1,3'], ['eq', '[a]', 'a'], ['contains', '[1.10]', '1.10']])(
+  'an assertion %s with the list %s keeps the text Bruno reads for it', async (operator, list, text) => {
+    const content = ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/x',
+      'runtime:', '  assertions:', '    - expression: res.body.n', `      operator: ${operator}`, `      value: ${list}`,
+      'vars:', '  preRequest:', '    - name: old', `      value: ${list}`, ''].join('\n');
+    expect(parseYamlRequest(content).assert).toEqual([{ name: 'res.body.n', value: `${operator} ${text.replace('1.10', '1.1')}` }]);
+    expect(parseYamlRequest(content).vars?.preRequest?.[0]?.value).toBe(text.replace('1.10', '1.1'));
+    const after = await edit(await seedText(await collection('yml'), 'yml', content), { url: 'https://other.test/y' });
+    expect(after).toMatch(new RegExp(`value: "?${text.replace('.', '\\.')}"?\n`));
+  },
+);
