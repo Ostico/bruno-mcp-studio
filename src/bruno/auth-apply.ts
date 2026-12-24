@@ -83,7 +83,7 @@ const HEADER_MODES = new Set(['bearer', 'basic', 'api-key', 'apikey', 'oauth2'])
  * bare failure cannot. Only reached for `grpc` and `ws`; the HTTP dispositions
  * are left exactly as they were, warnings included.
  */
-function refuseOnTransport(
+export function refuseOnTransport(
   auth: Exclude<YamlAuth, 'inherit'>,
   transport: AuthTransport,
 ): AuthDisposition | undefined {

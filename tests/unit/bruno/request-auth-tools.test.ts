@@ -182,7 +182,7 @@ describe('read_request shows the auth of every kind of request', () => {
       const stored = { mode, [mode]: { username: 'ada', password: 'pw', accessKeyId: 'a', secretAccessKey: 's' } };
       const { notes } = await view(await seed(await collection(fmt), fmt, brunoItem(kind, stored)));
       const applied = kind === 'http' || kind === 'graphql';
-      expect(notes ?? []).toEqual(applied ? [] : [expect.stringContaining(`"${mode}" is stored in the file but works only for HTTP`)]);
+      expect(notes ?? []).toEqual(applied ? [] : [expect.stringContaining(`a run refuses to send this request: auth mode "${mode}"`)]);
     });
 
     it('inherit is shown as inherit', async () => {
@@ -384,5 +384,24 @@ describe('calls that work today still work', () => {
     ));
 
     expect(modes).toEqual(['bearer', 'basic', 'apikey', 'awsv4', 'inherit', 'none']);
+  });
+});
+
+describe('the note about auth that a run refuses to send', () => {
+  const noted = async (kind: 'grpc' | 'ws' | 'http', auth: string[]): Promise<string> => {
+    const type = kind === 'ws' ? 'websocket' : kind;
+    const url = { grpc: 'grpc://api.test', ws: 'ws://api.test', http: 'https://api.test' }[kind];
+    const text = ['info:', '  name: r', `  type: ${type}`, `${type}:`, `  url: ${url}`, '  auth:', ...auth.map((line) => `    ${line}`), ''].join('\n');
+    return String((await view(await seedText(await collection('yml'), 'yml', text))).notes);
+  };
+  const NTLM = ['type: ntlm', 'username: u', 'password: p'];
+  const QUERY_KEY = ['type: apikey', 'key: k', 'value: v', 'placement: query'];
+
+  it.each([['grpc', NTLM], ['ws', NTLM], ['grpc', QUERY_KEY], ['grpc', ['type: oauth2', 'flow: implicit']]] as const)('is there for %s with %j', async (kind, auth) => {
+    expect(await noted(kind, [...auth])).toContain('a run refuses to send this request: ');
+  });
+
+  it.each([['http', NTLM], ['ws', QUERY_KEY], ['http', QUERY_KEY]] as const)('is not there for %s with %j', async (kind, auth) => {
+    expect(await noted(kind, [...auth])).not.toContain('refuses');
   });
 });

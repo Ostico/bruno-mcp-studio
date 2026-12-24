@@ -10,6 +10,7 @@
  * back to `write_request`.
  */
 
+import { refuseOnTransport } from './auth-apply.js';
 import { isAutomatableGrant } from './auth-oauth2.js';
 import { readOAuth2, viewOAuth2 } from './oauth2-config.js';
 import { transportKindOf } from './transport-writes.js';
@@ -212,16 +213,16 @@ function authNotes(
   config: Record<string, unknown> | undefined,
   type: string | undefined,
 ): string[] {
-  if (transportKindOf(type) && (mode === 'digest' || mode === 'awsv4')) {
-    return [`auth mode "${mode}" is stored in the file but works only for HTTP; a run refuses to send this request`];
-  }
+  if (!mode || mode === 'inherit') return [];
+  const refused = refuseOnTransport({ ...config, type: mode }, transportKindOf(type) ?? 'http');
+  if (refused?.outcome === 'refused') return [`a run refuses to send this request: ${refused.reason}`];
   if (mode === 'oauth2') {
     const grant = readOAuth2(config ?? {}).grantType;
     return isAutomatableGrant(grant) ? [] : [
       `oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`,
     ];
   }
-  if (!mode || APPLIED_AUTH_MODES.has(mode)) return [];
+  if (APPLIED_AUTH_MODES.has(mode)) return [];
   return [`auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`];
 }
 
