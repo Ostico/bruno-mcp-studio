@@ -99,6 +99,12 @@ describe('redactUrl', () => {
       ['grpc:/u:SECRET@h:50051', 'grpc:/h:50051'],
       ['https//u:SECRET@h', 'https//h'],
       ['HTTPS//u:SECRET@h', 'HTTPS//h'],
+      // `&token=` here is a part of the password, not a parameter.
+      ['https://u:SEC&token=RET@h/p', 'https://h/p'],
+      ['ws://u:SEC&key=RET@h/p?token=SECRET&a=1', 'ws://h/p?token=REDACTED&a=1'],
+      ['https://u:SEC/a&token=RET@h/p', 'https://REDACTED@h/p'],
+      ['https://u:SEC%23token%3DRET@h/p', 'https://h/p'],
+      ['https://h/p&token=SECRET', 'https://h/p&token=REDACTED'],
       ['//DOM\\u:SECRET@h/x', '//h/x'],
       ['https ://u:SECRET@h', 'https ://h'],
       ['\u00a0https://u:SECRET@h', '\u00a0https://h'],
@@ -129,6 +135,15 @@ describe('redactUrl', () => {
       expect(redactUrl('http://api.test:{{port}}/p?custKey=SECRET', ['CustKey']))
         .toBe('http://api.test:{{port}}/p?custKey=REDACTED');
     });
+
+    it.each([
+      ['auth[token]', 'auth%5Btoken%5D'],
+      ['auth[token]', 'auth%255Btoken%255D'],
+      ['api key', 'api+key'],
+      ['api key', 'api%2Bkey'],
+    ])('knows the parameter %j when it is written as %s', (name, written) => {
+      expect(redactUrl(`https://h/p?${written}=SECRET&a=1`, [name])).toBe(`https://h/p?${written}=REDACTED&a=1`);
+    });
   });
 
   it.each([
@@ -136,6 +151,9 @@ describe('redactUrl', () => {
     'https://h:80{{q}}/?email=a@b.test',
     'https://h:{{p}}{{q}}/?email=a%40b.test',
     'http://[::1]:{{port}}/u/a@b.test',
+    'http://{{scheme}}://%7B%7Bhost%7D%7D%3A%7B%7Bport%7D%7D/users/a%40b.test',
+    'https://h/?a=1%23top%3D2',
+    'https://h/%23token%3D%7B%7Bt%7D%7D',
     'http://[::1]/u/a@b.test',
     'http://h:65535/u/a@b.test',
     'http://h:{{p}}/u?a=65536@b.test',
@@ -174,6 +192,10 @@ describe('redactUrl', () => {
     ['https://h/#access_token=SECRET&a=1', 'https://h/#access_token=REDACTED&a=1'],
     ['https://h/#/route?token=SECRET', 'https://h/#/route?token=REDACTED'],
     ['https://h/?a=1#token=SECRET', 'https://h/?a=1#token=REDACTED'],
+    // As settings.encodeUrl leaves a fragment.
+    ['https://h/%23access_token%3DSECRET%26a%3D1', 'https://h/%23access_token%3DREDACTED%26a%3D1'],
+    ['https://h/%23a%3D1%26access_token%3DSECRET', 'https://h/%23a%3D1%26access_token%3DREDACTED'],
+    ['https://h/?a=1%23token%3DSEC%2FRET&b=2', 'https://h/?a=1%23token%3DREDACTED&b=2'],
     // The `#` can be a character of the secret.
     ['https://h/?token=SEC#RET', 'https://h/?token=REDACTED#REDACTED'],
     ['https://h/?token=SECRET&a=1#top', 'https://h/?token=REDACTED&a=1#top'],
@@ -181,11 +203,15 @@ describe('redactUrl', () => {
     expect(redactUrl(raw)).toBe(shown);
   });
 
-  it.each(['?', '#', '&', '@', '%40', ':', '%3A', '//', '{{', 'a', 'a:', '{{a}}', '1', ' ', '['])(
+  it.each([
+    '?', '#', '&', '@', '%40', ':', '%3A', '//', '{{', 'a', 'a:', '{{a}}', '1', ' ', '[',
+    '\\', '/\\', '://', '%23', '%26', '%26a', '%3D', '%7B%7B', '%7B%7Ba%7D%7D', '&a=',
+  ])(
     'reads a long run of %j without slowing down', (piece) => {
       const start = Date.now();
       redactUrl(`https://h:{{p}}/${piece.repeat(50_000)}`);
       redactUrl(piece.repeat(50_000));
+      redactUrl(`{{a}}${piece.repeat(50_000)}`);
       redactUrl(`https://u:${piece.repeat(50_000)}/@h`);
       expect(Date.now() - start).toBeLessThan(1000);
     },

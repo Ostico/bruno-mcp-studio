@@ -32,15 +32,17 @@ const PLACEHOLDER_USERINFO = /^(?:\{\{[^{}]*\}\})?:?(?:\{\{[^{}]*\}\})?$/;
 const EARLIER_SCHEMES = /^(?:[^/\\?#@]*:\/{2,})*(?=[^/\\?#@]*:\/{2,})/;
 
 /**
- * What comes before the host: anything with `://`, then the ways to misspell that. A path can start with two slashes too, so without a
- * colon or a known scheme it counts only when a `user:` follows.
+ * What comes before the host: anything with `://`, then the ways to misspell that.
+ * A path can start with two slashes too, so without a colon or a known scheme it
+ * counts only when a `user:` follows. That is looked for once, after all the
+ * slashes: from each of them, a long run of backslashes takes seconds.
  */
 const BEFORE_HOST = new RegExp([
   '[^/\\\\?#@]*:[/\\\\]{2,}',
   '[a-z][a-z0-9+.-]*:[/\\\\]',
   '(?:https?|wss?):',
   '(?:https?|wss?|grpcs?);?[/\\\\]{2,}',
-  '(?:\\{\\{[^{}]*\\}\\}[/\\\\]{2,}|[/\\\\]+)(?=[^/?#@]*:)',
+  '(?:\\{\\{[^{}]*\\}\\}[/\\\\]{2,}|[/\\\\]+)(?![/\\\\])(?=[^/?#@]*:)',
 ].map((form) => `^${form}`).join('|'), 'i');
 
 /**
@@ -70,9 +72,12 @@ export function redactUrl(raw: string, extraSecretNames: readonly string[] = [])
   // eslint-disable-next-line no-control-regex
   const text = raw.replace(/^[\0-\x20]+|[\t\r\n]/g, '');
   const secretNames = new Set([...SECRET_QUERY_PARAMS, ...extraSecretNames.map(n => n.toLowerCase())]);
-  // Parameters first, or the `@` in a token would read as the end of a password.
-  // Then again: a `?` in a password can hide the first one.
-  const masked = maskParameters(maskUserinfo(maskParameters(text, secretNames)), secretNames);
+  // Parameters first, or the `@` in a token would read as the end of a password;
+  // but only from where they can start, or `&token=` in a password would hide the
+  // `@` after it. Then the whole text: a `?` in a password can hide a parameter.
+  const start = text.search(/[?#]/);
+  const first = start === -1 ? text : text.slice(0, start) + maskParameters(text.slice(start), secretNames);
+  const masked = maskEncodedFragment(maskParameters(maskUserinfo(first), secretNames), secretNames);
   return masked === text ? raw : masked;
 }
 
@@ -106,7 +111,7 @@ function isHost(authority: string): boolean {
   const [host, port] = authority.replace(/^\[[^\]]*\]/, 'ipv6').split(/(?::|%3A)(.*)/is);
   if (port === undefined) return true;
   if (host === '') return false;
-  if (port.includes('{{')) return /^(?:\d|\{\{[^{}]*\}\})+$/.test(port);
+  if (/\{\{|%7B%7B/i.test(port)) return /^(?:\d|\{\{[^{}]*\}\}|%7B%7B[^{}%]*%7D%7D)+$/i.test(port);
   return /^\d*$/.test(port) && Number(port) <= 65535;
 }
 
@@ -114,8 +119,7 @@ function maskParameters(text: string, secretNames: ReadonlySet<string>): string 
   const mask = (part: string): string => part.replace(
     /([?&#])([^=?&#]*)=([^&#]*)/g,
     (pair, mark: string, name: string, value: string) => {
-      const [decoded = ''] = new URLSearchParams(`${name}=`).keys();
-      const secret = secretNames.has(decoded.toLowerCase()) && !PLACEHOLDER.test(value);
+      const secret = isSecretName(name, secretNames) && !PLACEHOLDER.test(value);
       return secret ? `${mark}${name}=REDACTED` : pair;
     },
   );
@@ -124,6 +128,22 @@ function maskParameters(text: string, secretNames: ReadonlySet<string>): string 
   const shown = mask(text.slice(0, hash));
   // A `#` right after a secret can be part of it.
   return shown + (shown.endsWith('=REDACTED') ? '#REDACTED' : mask(text.slice(hash)));
+}
+
+/** `settings.encodeUrl` encodes a name that was already encoded, so it is decoded twice. */
+function isSecretName(name: string, secretNames: ReadonlySet<string>): boolean {
+  const decode = (text: string): string => [...new URLSearchParams(`${text}=`).keys()][0] ?? '';
+  const once = decode(name);
+  return [once, decode(once)].some((decoded) => secretNames.has(decoded.toLowerCase()));
+}
+
+/** `settings.encodeUrl` makes a fragment a part of the path, or of the last value. */
+function maskEncodedFragment(text: string, secretNames: ReadonlySet<string>): string {
+  return text.replace(
+    /(%23|%26)([\w.~-]*)%3D((?:(?!%26)[^&#])*)/gi,
+    (pair, mark: string, name: string, value: string) =>
+      secretNames.has(name.toLowerCase()) && !PLACEHOLDER.test(value) ? `${mark}${name}%3DREDACTED` : pair,
+  );
 }
 
 /**

@@ -182,6 +182,22 @@ describe('the URL of a result', () => {
     },
   );
 
+  it.each(['auth[token]', 'api key'])('masks the api key sent as the parameter %j', async (key) => {
+    const auth = `  auth:
+    type: apikey
+    key: "${key}"
+    value: "{{token}}"
+    placement: queryparams
+`;
+    for (const settings of ['', 'settings:\n  timeout: 1000\n']) {
+      const result = await run(HTTP.replace('Bearer {{token}}', 'x') + auth + settings, SECRET);
+
+      expect(mockFetch.mock.lastCall[0]).toContain(SECRET);
+      expect(result.groups[0]?.results[0]).toMatchObject({ status: 200, url: expect.stringMatching(/=REDACTED$/) });
+      expect(JSON.stringify(result)).not.toContain(SECRET);
+    }
+  });
+
   it('masks the parameter of an api key in the address of a blocked redirect', async () => {
     jest.mocked(validateUrl).mockResolvedValueOnce({ valid: true }).mockResolvedValueOnce({ valid: false, reason: 'no' });
     mockFetch.mockImplementationOnce(async () => new Response(null, {
@@ -208,6 +224,8 @@ describe('a request the run skips', () => {
     [`https://u:${SECRET}@api.example.com/{{id}}`, undefined],
     [`https://api.example.com/r?token=${SECRET}`, 'inherit'],
     [`https://api.example.com/r?custkey=${SECRET}`, { type: 'apikey', key: 'custkey' }],
+    // What reading a `.bru` file gives.
+    [`https://api.example.com/r?custkey=${SECRET}`, { type: 'api-key', key: 'custkey' }],
   ])('shows %s without the credential', (url, auth) => {
     expect(skippedUrl({ method: 'GET', url, auth })).not.toContain(SECRET);
   });

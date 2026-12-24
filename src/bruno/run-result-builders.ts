@@ -21,7 +21,8 @@ import type {
 /** The URL as the file has it, less any credential written into it. */
 function storedUrl(req: ParsedRequest): string {
   const { url, auth } = req.yaml.http ?? {};
-  const keyName = typeof auth === 'object' && auth.type === 'apikey' ? auth.key : undefined;
+  // `.bru` files are read as `api-key`, and `.yml` files can say either.
+  const keyName = typeof auth === 'object' && ['apikey', 'api-key'].includes(auth.type) ? auth.key : undefined;
   return redactUrl(url ?? '', typeof keyName === 'string' ? [keyName] : []);
 }
 
