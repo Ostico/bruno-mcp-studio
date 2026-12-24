@@ -226,6 +226,14 @@ function authNotes(
   return [`auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`];
 }
 
+/** A `.bru` file names the mode and holds the credential in two places, and can have the first alone. */
+function bruAuthNotes(mode: string | undefined, config: Record<string, unknown> | undefined, type: string | undefined): string[] {
+  if (!config && mode && mode !== 'none' && mode !== 'inherit') {
+    return [`the file has no auth:${mode === 'api-key' ? 'apikey' : mode} block; a run sends the request without a credential`];
+  }
+  return authNotes(mode, config, type);
+}
+
 /**
  * Drop the empty containers so a request without a body, auth or docs reads as
  * absent rather than as an empty one. `headers`, `params`, `assert`, `vars` and
@@ -397,7 +405,7 @@ function fromBru(bru: BruFile, filePath: string): RequestView {
     },
     settings: bru.settings as Record<string, unknown> | undefined,
     docs: bru.docs,
-    notes: authNotes(mode, bruAuthConfig(bru), bru.meta.type),
+    notes: bruAuthNotes(mode, bruAuthConfig(bru), bru.meta.type),
   });
 }
 

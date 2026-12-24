@@ -405,3 +405,23 @@ describe('the note about auth that a run refuses to send', () => {
     expect(await noted(kind, [...auth])).not.toContain('refuses');
   });
 });
+
+it.each([['get', 'http', 'bearer'], ['get', 'http', 'oauth2'], ['grpc', 'grpc', 'digest'], ['ws', 'ws', 'wsse']])(
+  'read_request says that a .bru %s request of type %s with auth %s has no credential in its file', async (block, type, mode) => {
+    const text = `meta {\n  name: r\n  type: ${type}\n  seq: 1\n}\n\n${block} {\n  url: https://api.test/x\n  auth: ${mode}\n}\n`;
+    const { notes } = await view(await seedText(await collection('bru'), 'bru', text));
+    expect(notes).toEqual([`the file has no auth:${mode} block; a run sends the request without a credential`]);
+  },
+);
+
+it.each(['none', 'inherit'])('read_request has no note for auth %s, which needs no block', async (mode) => {
+  const text = `meta {\n  name: r\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://api.test/x\n  auth: ${mode}\n}\n`;
+  expect((await view(await seedText(await collection('bru'), 'bru', text))).notes ?? []).toEqual([]);
+});
+
+it.each([['wsse', '  username: u\n  password: p\n'], ['ntlm', '  username: u\n  password: p\n  domain: d\n']])(
+  'read_request does not say so when the auth:%s block is there', async (mode, fields) => {
+    const text = `meta {\n  name: r\n  type: http\n  seq: 1\n}\n\nget {\n  url: https://api.test/x\n  auth: ${mode}\n}\n\nauth:${mode} {\n${fields}}\n`;
+    expect(String((await view(await seedText(await collection('bru'), 'bru', text))).notes)).toContain('not applied at run time');
+  },
+);
