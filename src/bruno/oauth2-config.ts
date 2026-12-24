@@ -138,7 +138,7 @@ export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
     pkce: auth.pkce ? !(auth.pkce as { disabled?: boolean }).disabled : undefined,
     credentialsId: tokenConfig.id,
     tokenPlacement: 'header' in placement ? 'header' : 'query' in placement ? 'url' : undefined,
-    tokenHeaderPrefix: placement.header,
+    tokenHeaderPrefix: 'header' in placement ? placement.header ?? '' : undefined,
     tokenQueryKey: placement.query,
     tokenSource: tokenConfig.source,
     autoFetchToken: settings.autoFetchToken,
@@ -152,7 +152,8 @@ export function readTokenParameters(auth: Record<string, unknown>): TokenParamet
   const listed = token ?? accessTokenRequest;
   if (!Array.isArray(listed)) return [];
 
-  return listed.map(mapping).filter(({ enabled, disabled }) => enabled !== false && !disabled).map((parameter) => {
+  const sent = listed.map(mapping).filter(({ name, enabled, disabled }) => name && enabled !== false && !disabled);
+  return sent.map((parameter) => {
     const target = String(parameter.sendIn ?? parameter.placement);
     return {
       name: String(parameter.name),

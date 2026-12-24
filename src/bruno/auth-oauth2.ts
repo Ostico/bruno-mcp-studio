@@ -98,6 +98,7 @@ function cacheKey(config: OAuth2Config): string {
     config.clientId,
     config.scope,
     config.username,
+    config.credentialsPlacement,
     config.tokenSource,
     secret,
   // Written as an escape, not as a literal NUL byte. The byte itself was in the
@@ -212,7 +213,7 @@ export async function resolveOAuth2(
       credentialsPlacement: raw.credentialsPlacement,
       tokenSource: raw.tokenSource,
       parameters: readTokenParameters(effective).map((parameter) => ({
-        ...parameter, value: substitute(parameter.value, vars),
+        ...parameter, name: substitute(parameter.name, vars), value: substitute(parameter.value, vars),
       })),
     },
     fetchFn,
@@ -249,13 +250,16 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     } catch {
       return { error: `oauth2 token request failed: the additional parameter "${name}" cannot be sent as a header` };
     }
+    // One name in two spellings would be sent as one header with both values.
+    const same = Object.keys(headers).find((known) => known.toLowerCase() === name.toLowerCase());
+    if (same !== undefined) delete headers[same];
     headers[name] = value;
   }
   const inQuery = parametersIn('query', config);
   let url = config.accessTokenUrl;
   if (inQuery.length > 0) {
     const extended = new URL(url);
-    for (const { name, value } of inQuery) extended.searchParams.set(name, value);
+    for (const { name, value } of inQuery) extended.searchParams.append(name, value);
     url = extended.toString();
   }
 

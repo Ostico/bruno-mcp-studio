@@ -276,7 +276,7 @@ export class RequestBuilder {
           } else if (updates.body) {
             yamlHttp.body = toYamlBody(updates.body);
             // This format has a kind of its own for graphql, with no place for another body.
-            if (yamlReq.info.type === 'graphql' && updates.body.type !== 'graphql') yamlReq.info.type = 'http';
+            if (updates.body.type !== 'graphql') yamlReq.info.type = 'http';
           }
           if (updates.auth?.type === 'inherit') {
             // The bare token, not a mapping: see the same branch on the create path.
@@ -866,6 +866,7 @@ export class RequestBuilder {
     if (updates.body) {
       httpBlock.body = updates.body.type;
       updated.body = toBruBody(updates.body);
+      if (!['graphql', 'none'].includes(updates.body.type)) updated.meta.type = 'http';
     }
 
     if (updates.auth?.type === 'inherit') {

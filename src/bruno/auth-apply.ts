@@ -131,13 +131,6 @@ function refuseOnTransport(
           + 'client_credentials or password grant, or fetch the token out of band.',
       };
     }
-    if (transport === 'grpc' && readOAuth2(auth).tokenPlacement === 'url') {
-      return {
-        outcome: 'refused',
-        reason: 'auth mode "oauth2" with the token in the URL cannot be applied to a grpc request: a grpc '
-          + 'target has no query string to append it to. Set the token placement to header.',
-      };
-    }
     return undefined;
   }
 
@@ -304,11 +297,15 @@ export function applyAuth(
         // The fetch failed; the reason is already a warning from the caller.
         return DONE;
       }
+      let prefix = subst(fields.tokenHeaderPrefix ?? 'Bearer').trim();
       if (fields.tokenPlacement === 'url') {
-        return { outcome: 'query', key: subst(fields.tokenQueryKey || 'access_token'), value: token };
+        prefix = 'Bearer';
+        warnings.push(
+          'the token of the oauth2 auth was sent in the Authorization header: the file puts it in the URL, which a run does not do yet',
+        );
       }
       // An empty prefix is a choice: some servers want the bare token.
-      headers.Authorization = `${subst(fields.tokenHeaderPrefix ?? 'Bearer')} ${token}`.trim();
+      headers.Authorization = `${prefix} ${token}`.trim();
       authHeaderNames.push('Authorization');
       return DONE;
     }
