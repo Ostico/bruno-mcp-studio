@@ -140,6 +140,11 @@ describe('parseYamlForEdit', () => {
     expect(toJsonText(data)).toBe('{"a":1.10,"b":[123,1e3],"c":"1.10"}');
   });
 
+  it('leaves a number that is a key of a JSON payload, where a key is always text', () => {
+    const { data } = parseYamlForEdit('type: json\ndata: { 1.10: 01, 2: { 0123: z } }\n') as { data: object };
+    expect(JSON.parse(toJsonText(data))).toEqual({ '1.1': 1, 2: { 123: 'z' } });
+  });
+
   it('leaves the name of a list entry, which an edit looks entries up by', () => {
     expect(read('- name: 01\n  value: 01\n')).toEqual([{ name: 1, value: '01' }]);
   });
@@ -184,6 +189,17 @@ it('changes no number of an environment when another variable is set', async () 
   expect(written).toContain(`value: ${LONG}`);
   // A run reads the number, before the edit and after it.
   expect((await loadEnvironment(root, 'dev')).get('pin')).toBe('123');
+});
+
+it('changes no number of a body or a variable that holds a structure', async () => {
+  const content = request(BASIC).replace('settings:', '  body:\n    type: json\n    data:\n      zip: 0123\n      price: 1.10\n'
+    + 'runtime:\n  variables:\n    - name: o\n      value: { price: 1.10, zip: 0123 }\nsettings:');
+
+  // This edit keeps the body as YAML.
+  expect(injectYamlScript(content, 'tests', 'x', 'append')).toMatch(/zip: 0123\n\s*price: 1\.10\n/);
+  const written = await edited(content, { url: 'https://api.test/2' });
+  expect(written.match(/"price": 1\.10\b/g)).toHaveLength(2);
+  expect(written.match(/"zip": 123\b/g)).toHaveLength(2);
 });
 
 it('sends the numbers of a JSON body written as a mapping as numbers', () => {

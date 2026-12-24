@@ -29,6 +29,7 @@
  */
 import { isAssertOperator, isUnaryOperator } from './assert-operators.js';
 import { YamlAssertion, YamlVar } from './types.js';
+import { toJsonText } from './yaml-read.js';
 
 /**
  * Split Bruno's packed `"<operator> <value>"` into upstream's two fields.
@@ -86,7 +87,7 @@ function isTypedValue(value: unknown): value is { type: unknown; data: unknown }
  */
 function serializeVariableValue(value: unknown): string {
   if (value === undefined || value === null) return '';
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  if (typeof value === 'object') return toJsonText(value, 2);
   return String(value);
 }
 

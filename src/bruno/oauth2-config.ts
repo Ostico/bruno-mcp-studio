@@ -60,20 +60,33 @@ const CLIENT: FieldName[] = [
   'accessTokenUrl', 'refreshTokenUrl', 'clientId', 'clientSecret', 'scope', 'credentialsPlacement', 'autoRefreshToken',
 ];
 
-/** The fields Bruno writes for each grant, and those the grant cannot do without. */
-const GRANTS = new Map<unknown, { fields: FieldName[]; required: FieldName[] }>([
-  ['client_credentials', { fields: [...CLIENT, ...TOKEN], required: ['accessTokenUrl', 'clientId'] }],
+interface Grant {
+  fields: FieldName[];
+  /** The fields the grant cannot do without. */
+  required: FieldName[];
+  /** The requests the grant makes, each with its list of extra parameters. */
+  lists: (keyof BruOAuth2AdditionalParameters)[];
+}
+
+/** What Bruno writes for each grant. */
+const GRANTS = new Map<unknown, Grant>([
+  ['client_credentials', {
+    fields: [...CLIENT, ...TOKEN], required: ['accessTokenUrl', 'clientId'], lists: ['token', 'refresh'],
+  }],
   ['password', {
     fields: [...CLIENT, 'username', 'password', ...TOKEN],
     required: ['accessTokenUrl', 'username', 'password'],
+    lists: ['token', 'refresh'],
   }],
   ['authorization_code', {
     fields: ['authorizationUrl', 'callbackUrl', ...CLIENT, 'state', 'pkce', ...TOKEN],
     required: ['authorizationUrl', 'accessTokenUrl', 'clientId'],
+    lists: ['authorization', 'token', 'refresh'],
   }],
   ['implicit', {
     fields: ['authorizationUrl', 'callbackUrl', 'clientId', 'scope', 'state', ...TOKEN],
     required: ['authorizationUrl', 'clientId'],
+    lists: ['authorization'],
   }],
 ]);
 
@@ -130,7 +143,9 @@ function withTexts(fields: Record<string, unknown>): OAuth2Fields {
 
 /** The oauth2 fields of an auth block from either file format. */
 export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
-  if (typeof auth.flow !== 'string') return withTexts(auth);
+  // Only a `.yml` block nests, and one written by hand may have no `flow`.
+  const nests = [auth.credentials, auth.resourceOwner, auth.tokenConfig].some((part) => Object.keys(mapping(part)).length > 0);
+  if (typeof auth.flow !== 'string' && !nests) return withTexts(auth);
 
   const credentials = mapping(auth.credentials);
   const resourceOwner = mapping(auth.resourceOwner);
@@ -200,16 +215,15 @@ function unusedTokenName(fields: Record<string, unknown>): 'tokenHeaderPrefix' |
 }
 
 /** The extra parameters a caller gives, in the shape `read_request` shows them. */
-function givenParameters(given: unknown): BruOAuth2AdditionalParameters {
-  const lists = Object.entries(mapping(given));
-  const wrong = typeof given !== 'object' || Array.isArray(given) || lists.some(([name, listed]) =>
-    !Object.hasOwn(LISTS, name) || !Array.isArray(listed) || listed.map(mapping).some((parameter) =>
-      typeof parameter.name !== 'string' || typeof parameter.value !== 'string'
-        || typeof parameter.sendIn !== 'string' || !Object.hasOwn(PLACES, parameter.sendIn)));
+function givenParameters(given: unknown, grantType: unknown, taken: string[]): BruOAuth2AdditionalParameters {
+  const wrong = typeof given !== 'object' || Array.isArray(given) || Object.entries(mapping(given)).some(([list, listed]) =>
+    !taken.includes(list) || !Array.isArray(listed) || listed.map(mapping).some(({ name, value, sendIn }) =>
+      typeof name !== 'string' || name === '' || typeof value !== 'string'
+        || typeof sendIn !== 'string' || !Object.hasOwn(PLACES, sendIn) || (list === 'authorization' && sendIn === 'body')));
   if (wrong) {
     throw new BrunoError(
-      `additionalParameters takes the lists ${Object.keys(LISTS).join(', ')}, each of { name, value, sendIn }, `
-        + `with sendIn one of: ${Object.keys(PLACES).join(', ')}`,
+      `additionalParameters of grant ${grantType} takes the lists ${taken.join(', ')}, each of { name, value, sendIn }, `
+        + `with sendIn one of: ${Object.keys(PLACES).join(', ')}; a name is not empty, and an authorization request has no body`,
       'VALIDATION_ERROR',
     );
   }
@@ -287,7 +301,7 @@ export function mergeOAuth2(config: AuthConfig, stored: OAuth2Fields = {}): Writ
     ...Object.fromEntries(
       ['grantType', ...grant.fields].filter((name) => merged[name] !== undefined).map((name) => [name, merged[name]]),
     ),
-    ...(additionalParameters !== undefined && { additionalParameters: givenParameters(additionalParameters) }),
+    ...(additionalParameters !== undefined && { additionalParameters: givenParameters(additionalParameters, grantType, grant.lists) }),
   };
 }
 

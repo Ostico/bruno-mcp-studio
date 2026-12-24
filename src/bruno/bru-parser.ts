@@ -138,6 +138,8 @@ export function collectBruExtra(
 
   for (const [key, value] of Object.entries(json)) {
     if (BRU_MODELLED_KEYS.has(key)) continue;
+    // `readOAuth2AdditionalParams` puts these in the auth block, and the writer emits them from there.
+    if (OAUTH2_PARAM_SOURCES.some((source) => source.key === key)) continue;
     if (!BRU_REEMITTABLE_KEYS.has(key)) {
       // Warnings must go to stderr; stdout carries the MCP JSON-RPC stream.
       console.warn(

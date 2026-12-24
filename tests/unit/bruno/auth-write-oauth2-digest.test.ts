@@ -147,6 +147,16 @@ describe.each(FORMATS)('a credential written to a .%s file', (format) => {
     expect(text).not.toContain('{{pw}}');
   });
 
+  it.each([CLIENT, PASSWORD, CODE, IMPLICIT])('stores every additional parameter the grant $grantType takes', async (config) => {
+    const lists = { client_credentials: ['token', 'refresh'], password: ['token', 'refresh'], implicit: ['authorization'],
+      authorization_code: ['authorization', 'token', 'refresh'] }[config.grantType as 'password'];
+    const additionalParameters = Object.fromEntries(lists.map((list) => [list,
+      ['headers', 'queryparams', ...(list === 'authorization' ? [] : ['body'])]
+        .map((sendIn) => ({ name: `n-${sendIn}`, value: 'v', sendIn }))]));
+    const { path } = await create(format, 'oauth2', { ...config, additionalParameters } as never);
+    expect((await readByBruno(path, format)).oauth2).toMatchObject({ additionalParameters });
+  });
+
   it('keeps the additional parameters Bruno stored', async () => {
     const additionalParameters = { token: [{ name: 'audience', value: 'api', sendIn: 'body', enabled: true }] };
     const root = await collection(format, { [`r.${format}`]: writtenByBruno(format, { ...CLIENT, ...CLIENT_EDITOR, additionalParameters }) });
@@ -173,9 +183,15 @@ describe.each(FORMATS)('a credential written to a .%s file', (format) => {
       5, [], { tokens: [] }, { token: {} }, { token: [{ name: 'a', value: 'b' }] },
       { token: [{ name: 'a', value: 5, sendIn: 'body' }] }, { token: [{ value: 'b', sendIn: 'body' }] },
       { token: [{ name: 'a', value: 'b', sendIn: 'cookie' }] },
+      // Bruno has no place for these, so they would be lost.
+      { token: [{ name: '', value: 'b', sendIn: 'body' }] }, { authorization: [{ name: 'a', value: 'b', sendIn: 'headers' }] },
     ].map((additionalParameters) => ['oauth2', { ...CLIENT, additionalParameters },
-      'additionalParameters takes the lists authorization, token, refresh, each of { name, value, sendIn }, '
-        + 'with sendIn one of: '] as const),
+      'additionalParameters of grant client_credentials takes the lists token, refresh, each of { name, value, sendIn }, '
+        + 'with sendIn one of: headers, queryparams, body'] as const),
+    ['oauth2', { ...IMPLICIT, additionalParameters: { token: [{ name: 'a', value: 'b', sendIn: 'body' }] } },
+      'additionalParameters of grant implicit takes the lists authorization, each'],
+    ['oauth2', { ...CODE, additionalParameters: { authorization: [{ name: 'a', value: 'b', sendIn: 'body' }] } },
+      'an authorization request has no body'],
     ['oauth2', { ...CLIENT, tokenPlacement: 'body' }, 'tokenPlacement must be one of: header, url'],
     ['oauth2', { ...CLIENT, credentialsPlacement: 'header' }, 'credentialsPlacement must be one of: body, basic_auth_header'],
     ['oauth2', { ...CLIENT, tokenSource: 'x' }, 'tokenSource must be one of: access_token, id_token'],

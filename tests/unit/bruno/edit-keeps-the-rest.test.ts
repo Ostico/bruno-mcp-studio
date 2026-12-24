@@ -280,3 +280,19 @@ describe('a credential on several lines that a .bru file already holds', () => {
     expect(brunoAuth('bru', await read(path))).toEqual(before);
   });
 });
+
+it('the credential of a .yml oauth2 block without its grant stays when an edit names the grant', async () => {
+  const text = brunoText('yml', brunoItem('http', oauth2Auth(FULL_OAUTH2.client_credentials!))).replace(/^ +flow: .*\n/m, '');
+  const path = await seedText(await collection('yml'), 'yml', text);
+  const after = await edit(path, { auth: { type: 'oauth2', config: { grantType: 'client_credentials' } } });
+  expect(brunoAuth('yml', after).config).toMatchObject(FULL_OAUTH2.client_credentials!);
+});
+
+it('reading a .bru file with additional parameters does not warn that they would be lost', async () => {
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+  const additionalParameters = { token: [{ name: 'audience', value: 'api', enabled: true, sendIn: 'body' }] };
+  const path = await seed(await collection('bru'), 'bru', brunoItem('http', oauth2Auth({ ...FULL_OAUTH2.client_credentials, additionalParameters })));
+  await edit(path, { url: 'https://other.test/y' });
+  expect(warn).not.toHaveBeenCalled();
+  warn.mockRestore();
+});

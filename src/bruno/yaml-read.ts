@@ -1,50 +1,17 @@
 /**
  * Reading a YAML file without changing the values in it.
  */
-import { parseDocument, visit, isCollection, isMap, isPair, isScalar, isSeq, type Node, type Document, type Pair } from 'yaml';
+import { parseDocument, visit, isPair, isScalar, isSeq, type Node, type Document, type Pair } from 'yaml';
 
 /** The fields Bruno counts with. Their value is a number however it is written. */
 const COUNTED = [
   'info.seq', 'meta.seq', 'settings.timeout', 'settings.maxRedirects', 'settings.keepAliveInterval',
 ];
 
-/** The bodies whose `data` is a list of fields. Any other list or mapping there is a JSON payload. */
-const FORMS: unknown[] = ['form-urlencoded', 'form-data', 'multipart-form', 'file'];
-
 type Ancestors = readonly (Document | Node | Pair)[];
 
 function nameOf(pair: Pair): unknown {
   return isScalar(pair.key) ? pair.key.value : undefined;
-}
-
-/**
- * Whether a field holds structure that is sent as JSON, where `1.10` is a number
- * and `"1.10"` is not.
- */
-function isJsonPayload(pair: Pair, path: Ancestors): boolean {
-  const { value } = pair;
-  if (!isCollection(value)) return false;
-  switch (nameOf(pair)) {
-    case 'data': {
-      const owner = path[path.length - 1];
-      return !(isMap(owner) && FORMS.includes(owner.get('type')));
-    }
-    case 'value':
-      // `{ type: string, data: ... }` is one typed value, not a structure.
-      return !(isMap(value) && value.has('type') && value.has('data'));
-    case 'message': {
-      // A gRPC message has no envelope. A WebSocket one keeps its payload in `data`.
-      // The outer `message` of a gRPC request is the list of its messages.
-      const outer = path.filter(isPair).map(nameOf);
-      return outer.includes('grpc') && (isMap(value) || outer.includes('message'));
-    }
-    default:
-      return false;
-  }
-}
-
-function inJsonPayload(path: Ancestors): boolean {
-  return path.some((node, index) => isPair(node) && isJsonPayload(node, path.slice(0, index)));
 }
 
 /** Whether a value is the `name` of a list entry, which an edit looks entries up by. */
@@ -98,17 +65,25 @@ export function parseYamlForEdit(content: string): unknown {
       if (node.source === undefined || String(node.value) === node.source) return;
       if (COUNTED.includes(path.filter(isPair).map(nameOf).join('.'))) return;
       if (isEntryName(path)) return;
-      // JSON has no way to write `0123`, so there the payload keeps the value and not the spelling.
-      if (inJsonPayload(path) && !JSON_NUMBER.test(node.source)) return;
       node.value = SPELLED + node.source;
     },
   });
   return document.toJS();
 }
 
-/** A structure as JSON text, with every number that `parseYamlForEdit` marked as the file spelled it. */
+/**
+ * A structure as JSON text, with every number that `parseYamlForEdit` marked as
+ * the file spelled it. JSON cannot write `0123`, so there it is the value, 123.
+ * A key of a JSON object is always a text.
+ */
 export function toJsonText(value: object, indent?: number): string {
-  return JSON.stringify(value, null, indent).replace(new RegExp(`"${SPELLED}([^"]*)"`, 'g'), '$1');
+  return JSON.stringify(value, null, indent).replace(
+    new RegExp(`"${SPELLED}([^"]*)"(:?)`, 'g'),
+    (_, source: string, colon: string) => {
+      if (colon) return `${JSON.stringify(String(parseYamlText(source)))}:`;
+      return JSON_NUMBER.test(source) ? source : JSON.stringify(parseYamlText(source));
+    },
+  );
 }
 
 /** A written YAML text with every number that `parseYamlForEdit` marked as the file spelled it. */
