@@ -131,6 +131,13 @@ function refuseOnTransport(
           + 'client_credentials or password grant, or fetch the token out of band.',
       };
     }
+    if (transport === 'grpc' && readOAuth2(auth).tokenPlacement === 'url') {
+      return {
+        outcome: 'refused',
+        reason: 'auth mode "oauth2" with the token in the URL cannot be applied to a grpc request: a grpc '
+          + 'target has no query string to append it to. Set the token placement to header.',
+      };
+    }
     return undefined;
   }
 
@@ -285,7 +292,8 @@ export function applyAuth(
     }
 
     case 'oauth2': {
-      const grant = readOAuth2(auth).grantType ?? '';
+      const fields = readOAuth2(auth);
+      const grant = fields.grantType ?? '';
       if (!isAutomatableGrant(grant)) {
         warnings.push(
           `auth type "oauth2" with grant "${grant || 'unset'}" is not applied: it is defined around redirecting a browser to the provider and catching the redirect back, which this server has no way to do. Fetch the token out of band and set the header in a pre-request script, or use the client_credentials or password grant.`,
@@ -296,7 +304,11 @@ export function applyAuth(
         // The fetch failed; the reason is already a warning from the caller.
         return DONE;
       }
-      headers.Authorization = `Bearer ${token}`;
+      if (fields.tokenPlacement === 'url') {
+        return { outcome: 'query', key: subst(fields.tokenQueryKey || 'access_token'), value: token };
+      }
+      // An empty prefix is a choice: some servers want the bare token.
+      headers.Authorization = `${subst(fields.tokenHeaderPrefix ?? 'Bearer')} ${token}`.trim();
       authHeaderNames.push('Authorization');
       return DONE;
     }

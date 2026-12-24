@@ -180,6 +180,14 @@ export function assertAuthFitsKind(kind: string | undefined, auth: CreateRequest
   }
 }
 
+/** Refuses a credential that would end its line early and leave a file nobody can parse. */
+export function assertFitsBru(config: Record<string, string>): void {
+  const broken = Object.keys(config).find((name) => /[\r\n]/.test(config[name]));
+  if (broken !== undefined) {
+    throw new BrunoError(`${broken} has a line break in it, which a .bru file cannot hold`, 'VALIDATION_ERROR');
+  }
+}
+
 /**
  * The `.bru` auth block for an authored or edited credential.
  *
@@ -187,6 +195,7 @@ export function assertAuthFitsKind(kind: string | undefined, auth: CreateRequest
  * edit changes only those it names.
  */
 export function buildBruAuthBlock(type: AuthType, config: Record<string, string>, stored?: BruAuth): BruAuth {
+  assertFitsBru(config);
   const auth: BruAuth = { type };
   switch (type) {
     case 'bearer':

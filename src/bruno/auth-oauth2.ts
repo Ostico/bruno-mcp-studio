@@ -25,7 +25,7 @@ import { readBodyCapped } from './response-wrapper.js';
 import { validateUrl } from './url-validator.js';
 import { substitute } from './env-loader.js';
 import { effectiveAuth } from './effective-auth.js';
-import { readOAuth2 } from './oauth2-config.js';
+import { readOAuth2, readTokenParameters, type TokenParameter } from './oauth2-config.js';
 import type { YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
 
@@ -39,10 +39,13 @@ export interface OAuth2Config {
   username?: string;
   password?: string;
   credentialsPlacement?: string;
+  /** Which token of the answer to use: `access_token` unless the file says `id_token`. */
+  tokenSource?: string;
+  parameters?: TokenParameter[];
 }
 
 export interface TokenOutcome {
-  /** The access token, when one was obtained. */
+  /** The token to send, when one was obtained. */
   token?: string;
   /** Why no token was obtained; reported as a request warning. */
   error?: string;
@@ -86,7 +89,7 @@ export function isAutomatableGrant(grantType: string | undefined): boolean {
  */
 function cacheKey(config: OAuth2Config): string {
   const secret = createHash('sha256')
-    .update([config.clientSecret ?? '', config.password ?? ''].join('\0'))
+    .update([config.clientSecret ?? '', config.password ?? '', JSON.stringify(config.parameters)].join('\0'))
     .digest('hex');
 
   return [
@@ -95,6 +98,7 @@ function cacheKey(config: OAuth2Config): string {
     config.clientId,
     config.scope,
     config.username,
+    config.tokenSource,
     secret,
   // Written as an escape, not as a literal NUL byte. The byte itself was in the
   // source until now, which made git classify the whole file as binary: every
@@ -117,6 +121,10 @@ export function createTokenCache(): TokenCache {
   return new Map();
 }
 
+function parametersIn(part: TokenParameter['sendIn'], config: OAuth2Config): TokenParameter[] {
+  return (config.parameters ?? []).filter(({ sendIn }) => sendIn === part);
+}
+
 function formBody(config: OAuth2Config, useHeaderForClient: boolean): URLSearchParams {
   const body = new URLSearchParams();
   body.set('grant_type', config.grantType!);
@@ -131,6 +139,7 @@ function formBody(config: OAuth2Config, useHeaderForClient: boolean): URLSearchP
     if (config.clientId) body.set('client_id', config.clientId);
     if (config.clientSecret) body.set('client_secret', config.clientSecret);
   }
+  for (const { name, value } of parametersIn('body', config)) body.set(name, value);
   return body;
 }
 
@@ -201,6 +210,10 @@ export async function resolveOAuth2(
       username: resolve(raw.username),
       password: resolve(raw.password),
       credentialsPlacement: raw.credentialsPlacement,
+      tokenSource: raw.tokenSource,
+      parameters: readTokenParameters(effective).map((parameter) => ({
+        ...parameter, value: substitute(parameter.value, vars),
+      })),
     },
     fetchFn,
     cache,
@@ -230,12 +243,28 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     headers.Authorization = `Basic ${Buffer.from(pair).toString('base64')}`;
   }
 
+  for (const { name, value } of parametersIn('header', config)) {
+    try {
+      new Headers([[name, value]]);
+    } catch {
+      return { error: `oauth2 token request failed: the additional parameter "${name}" cannot be sent as a header` };
+    }
+    headers[name] = value;
+  }
+  const inQuery = parametersIn('query', config);
+  let url = config.accessTokenUrl;
+  if (inQuery.length > 0) {
+    const extended = new URL(url);
+    for (const { name, value } of inQuery) extended.searchParams.set(name, value);
+    url = extended.toString();
+  }
+
   let response: Response;
   let answer: { text: string; truncated: boolean };
   let pinned: DispatcherResult | undefined;
   try {
     pinned = await buildDispatcher({}, new URL(config.accessTokenUrl).hostname, check.addresses);
-    response = await (pinned?.fetch ?? fetchFn)(config.accessTokenUrl, {
+    response = await (pinned?.fetch ?? fetchFn)(url, {
       method: 'POST',
       headers,
       body: formBody(config, useHeaderForClient).toString(),
@@ -279,13 +308,14 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     };
   }
 
-  const token = (payload as { access_token?: unknown } | null)?.access_token;
+  const source = config.tokenSource === 'id_token' ? 'id_token' : 'access_token';
+  const token = (payload as Partial<Record<typeof source, unknown>> | null)?.[source];
   if (typeof token !== 'string' || token.length === 0) {
     // The error field is the provider's own words about what is wrong with the
     // credentials, and is worth more than a status code alone.
     const described = (payload as { error?: unknown } | null)?.error;
     const detail = typeof described === 'string' ? `: ${described}` : '';
-    return { error: `oauth2 token endpoint returned ${response.status} and no access_token${detail}` };
+    return { error: `oauth2 token endpoint returned ${response.status} and no ${source}${detail}` };
   }
 
   return { token };

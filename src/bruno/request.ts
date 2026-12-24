@@ -37,6 +37,7 @@ import {
   applyKindAgnosticUpdates,
   applyYamlTransportUpdates,
   assertAuthFitsKind,
+  assertFitsBru,
   buildBruAuthBlock,
   transportKindToEdit,
   buildBruWebsocketMessages,
@@ -84,6 +85,7 @@ export class RequestBuilder {
       // Detect collection format
       const detection = await detectFormat(input.collectionPath);
       const isYaml = detection.format === 'yaml';
+      if (!isYaml) assertFitsBru(input.auth?.config ?? {});
       const filePath = this.getRequestFilePath(input, isYaml ? '.yml' : '.bru');
       // After format detection, so a collection that does not exist is reported as
       // that rather than as an unreadable proto root.
@@ -273,6 +275,8 @@ export class RequestBuilder {
             delete yamlHttp.body;
           } else if (updates.body) {
             yamlHttp.body = toYamlBody(updates.body);
+            // This format has a kind of its own for graphql, with no place for another body.
+            if (yamlReq.info.type === 'graphql' && updates.body.type !== 'graphql') yamlReq.info.type = 'http';
           }
           if (updates.auth?.type === 'inherit') {
             // The bare token, not a mapping: see the same branch on the create path.
@@ -989,7 +993,7 @@ export class RequestBuilder {
       case 'digest':
       case 'oauth2':
         // Both writers refuse an incomplete credential, but only after the folder is made.
-        buildBruAuthBlock(authType, config);
+        buildYamlAuthValue(authType, config);
         break;
     }
   }

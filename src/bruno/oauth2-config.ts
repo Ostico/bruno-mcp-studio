@@ -32,6 +32,13 @@ export interface OAuth2Fields {
   autoRefreshToken?: boolean;
 }
 
+/** An extra parameter of the token request, and the part of the request it goes in. */
+export interface TokenParameter {
+  name: string;
+  value: string;
+  sendIn: 'header' | 'query' | 'body';
+}
+
 type FieldName = keyof OAuth2Fields;
 
 /** What Bruno's own editor starts from. Without a token placement the app sends the token in the query. */
@@ -86,26 +93,36 @@ const YAML_KEYS = [
   'resourceOwner', 'scope', 'state', 'pkce', 'tokenConfig', 'settings',
 ];
 
-/** The entries that hold a value, or nothing when there are none. */
-function present<T extends object>(entries: T): T | undefined {
-  const kept = Object.entries(entries).filter(([, value]) => value !== undefined && value !== null);
-  return kept.length > 0 ? Object.fromEntries(kept) as T : undefined;
+/** The entries that hold a value. Bruno leaves an empty text out of a `.yml` file too. */
+function filled(entries: Record<string, unknown>): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined && value !== ''));
+}
+
+/** A nested part of a block, empty when the file has something else in its place. */
+function mapping(value: unknown): Record<string, unknown> {
+  return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
+}
+
+/** A value as the file has it, except that YAML reads an unquoted `12345` as a number. */
+function withTexts(fields: Record<string, unknown>): OAuth2Fields {
+  return Object.fromEntries(
+    Object.entries(fields)
+      .filter(([, value]) => value !== undefined && value !== null)
+      .map(([name, value]) => [name, typeof value === 'number' ? String(value) : value]),
+  );
 }
 
 /** The oauth2 fields of an auth block from either file format. */
 export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
-  if (typeof auth.flow !== 'string') return auth;
+  if (typeof auth.flow !== 'string') return withTexts(auth);
 
-  const part = (name: string): Record<string, unknown> => (auth[name] ?? {}) as Record<string, unknown>;
-  const { credentials, resourceOwner, tokenConfig, settings } = {
-    credentials: part('credentials'),
-    resourceOwner: part('resourceOwner'),
-    tokenConfig: part('tokenConfig'),
-    settings: part('settings'),
-  };
-  const placement = tokenConfig.placement as { header?: unknown; query?: unknown } | undefined;
+  const credentials = mapping(auth.credentials);
+  const resourceOwner = mapping(auth.resourceOwner);
+  const tokenConfig = mapping(auth.tokenConfig);
+  const settings = mapping(auth.settings);
+  const placement = mapping(tokenConfig.placement);
 
-  return present({
+  return withTexts({
     grantType: auth.flow === PASSWORD_FLOW ? 'password' : auth.flow,
     authorizationUrl: auth.authorizationUrl,
     accessTokenUrl: auth.accessTokenUrl,
@@ -120,18 +137,34 @@ export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
     state: auth.state,
     pkce: auth.pkce ? !(auth.pkce as { disabled?: boolean }).disabled : undefined,
     credentialsId: tokenConfig.id,
-    tokenPlacement: placement && ('query' in placement ? 'url' : 'header'),
-    tokenHeaderPrefix: placement?.header,
-    tokenQueryKey: placement?.query,
+    tokenPlacement: 'header' in placement ? 'header' : 'query' in placement ? 'url' : undefined,
+    tokenHeaderPrefix: placement.header,
+    tokenQueryKey: placement.query,
     tokenSource: tokenConfig.source,
     autoFetchToken: settings.autoFetchToken,
     autoRefreshToken: settings.autoRefreshToken,
-  }) as OAuth2Fields;
+  });
+}
+
+/** The extra parameters of the token request that are switched on, from either file format. */
+export function readTokenParameters(auth: Record<string, unknown>): TokenParameter[] {
+  const { token, accessTokenRequest } = mapping(auth.additionalParameters);
+  const listed = token ?? accessTokenRequest;
+  if (!Array.isArray(listed)) return [];
+
+  return listed.map(mapping).filter(({ enabled, disabled }) => enabled !== false && !disabled).map((parameter) => {
+    const target = String(parameter.sendIn ?? parameter.placement);
+    return {
+      name: String(parameter.name),
+      value: String(parameter.value ?? ''),
+      sendIn: target.startsWith('header') ? 'header' : target.startsWith('query') ? 'query' : 'body',
+    };
+  });
 }
 
 /**
- * The fields to write: what the caller gave, over what the file has, over what
- * Bruno's editor starts from.
+ * The fields to write: what the caller gave, over what the file has. A block
+ * with a new grant starts from what Bruno's editor starts from.
  *
  * A field the grant does not have is refused. The `.bru` writer would leave it
  * out, and the caller would be told that it was stored.
@@ -149,7 +182,22 @@ export function mergeOAuth2(config: Record<string, string>, stored: OAuth2Fields
     }
   }
 
-  const merged: Record<string, unknown> = { ...DEFAULTS, ...present(stored), ...config };
+  const { tokenPlacement } = config;
+  const merged: Record<string, unknown> = {
+    ...(grantType === stored.grantType ? {} : DEFAULTS),
+    ...stored,
+    // The name of the token in one place means nothing in the other.
+    ...(tokenPlacement === undefined || tokenPlacement === stored.tokenPlacement
+      ? {}
+      : { tokenHeaderPrefix: DEFAULTS.tokenHeaderPrefix, tokenQueryKey: DEFAULTS.tokenQueryKey }),
+    ...config,
+  };
+  const unused = merged.tokenPlacement === 'url' ? 'tokenHeaderPrefix' : 'tokenQueryKey';
+  if (config[unused] !== undefined) {
+    throw new BrunoError(
+      `${unused} is for tokenPlacement ${unused === 'tokenQueryKey' ? 'url' : 'header'}`, 'VALIDATION_ERROR',
+    );
+  }
   for (const name of SWITCHES) {
     if (config[name] === undefined) continue;
     if (!['true', 'false'].includes(config[name])) {
@@ -180,17 +228,17 @@ export function toYamlOAuth2(fields: OAuth2Fields, stored: Record<string, unknow
   const owned = new Set([...YAML_KEYS, 'grantType', ...[...GRANTS.values()].flatMap((grant) => grant.fields)]);
   const others = Object.fromEntries(Object.entries(stored).filter(([name]) => !owned.has(name)));
 
-  return present({
+  return filled({
     type: 'oauth2',
     flow: fields.grantType === 'password' ? PASSWORD_FLOW : fields.grantType,
     authorizationUrl: fields.authorizationUrl,
     accessTokenUrl: fields.accessTokenUrl,
     refreshTokenUrl: fields.refreshTokenUrl,
     callbackUrl: fields.callbackUrl,
-    credentials: present({
+    credentials: filled({
       clientId: fields.clientId, clientSecret: fields.clientSecret, placement: fields.credentialsPlacement,
     }),
-    resourceOwner: present({ username: fields.username, password: fields.password }),
+    resourceOwner: filled({ username: fields.username, password: fields.password }),
     scope: fields.scope,
     state: fields.state,
     ...others,
@@ -202,6 +250,6 @@ export function toYamlOAuth2(fields: OAuth2Fields, stored: Record<string, unknow
         : { header: fields.tokenHeaderPrefix },
       source: fields.tokenSource,
     },
-    settings: present({ autoFetchToken: fields.autoFetchToken, autoRefreshToken: fields.autoRefreshToken }),
-  })!;
+    settings: filled({ autoFetchToken: fields.autoFetchToken, autoRefreshToken: fields.autoRefreshToken }),
+  });
 }

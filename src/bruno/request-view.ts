@@ -432,7 +432,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     }
   }
 
-  const auth = yaml.http?.auth;
+  const auth = (yaml.http ?? yaml.grpc ?? yaml.websocket)?.auth;
   const mode = typeof auth === 'string' ? auth : auth?.type;
   let config: Record<string, unknown> | undefined;
   if (auth && typeof auth !== 'string') {

@@ -205,7 +205,7 @@ function stripEmpty(obj: unknown): unknown {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
       // An empty mapping is how Bruno writes PKCE that is on; without the key it is off.
-      const cleaned = stripEmpty(value) ?? (key === 'pkce' && value ? {} : undefined);
+      const cleaned = stripEmpty(value) ?? (key === 'pkce' && value && !Array.isArray(value) ? {} : undefined);
       if (cleaned !== undefined) {
         result[key] = cleaned;
       }

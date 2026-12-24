@@ -180,6 +180,28 @@ describe.each(FORMATS)('a credential written to a .%s file', (format) => {
     ));
   });
 
+  it.each([
+    [{ tokenQueryKey: 'tk' }, 'tokenQueryKey is for tokenPlacement url'],
+    [{ tokenPlacement: 'url', tokenHeaderPrefix: 'X' }, 'tokenHeaderPrefix is for tokenPlacement header'],
+  ])('is refused when the token goes elsewhere, for %j', async (change, error) => {
+    expect(await create(format, 'oauth2', { ...CLIENT, ...change })).toMatchObject({ success: false, error });
+  });
+
+  it('starts from the editor\'s name for the token when the token moves', async () => {
+    const { path } = await create(format, 'oauth2', { ...CLIENT, tokenPlacement: 'url', tokenQueryKey: 'tk' });
+    await edit(path, 'oauth2', { tokenPlacement: 'header' });
+    expect((await readByBruno(path, format)).oauth2).toMatchObject({ tokenPlacement: 'header', tokenHeaderPrefix: 'Bearer' });
+    await edit(path, 'oauth2', { tokenPlacement: 'url' });
+    expect((await readByBruno(path, format)).oauth2).toMatchObject({ tokenPlacement: 'url', tokenQueryKey: 'access_token' });
+  });
+
+  it('does not take a digest user or password from another auth type', async () => {
+    const { path } = await create(format, 'basic', DIGEST);
+    const before = await fs.readFile(path, 'utf8');
+    expect(await edit(path, 'digest', { username: 'me' })).toMatchObject({ success: false });
+    expect(await fs.readFile(path, 'utf8')).toBe(before);
+  });
+
   it('leaves the stored credential alone when an edit is refused', async () => {
     const { path } = await create(format, 'digest', DIGEST);
     const before = await fs.readFile(path, 'utf8');
@@ -245,6 +267,55 @@ it.each(FORMATS)('drops the body of a .%s request when an edit sets it to none',
   expect(await fs.readFile(path, 'utf8')).not.toContain('"a":1');
 });
 
+it.each([
+  ['bearer', { token: 'a\nb' }, 'token'],
+  ['digest', { username: 'me', password: 'a\rb' }, 'password'],
+  ['oauth2', { ...CLIENT, clientSecret: 'a\nb' }, 'clientSecret'],
+] as const)('refuses a line break in a %s credential of a .bru file, which has no way to write it', async (type, config, name) => {
+  const refused = { success: false, error: `${name} has a line break in it, which a .bru file cannot hold` };
+  const { collectionPath, ...result } = await create('bru', type, config as Config, { folder: 'new' });
+  expect(result).toMatchObject(refused);
+  expect(await fs.readdir(collectionPath)).toEqual(['bruno.json']);
+  const { path } = await create('bru', 'none', {});
+  expect(await edit(path, type, config as Config)).toMatchObject(refused);
+});
+
+it('keeps a line break in a credential of a .yml file', async () => {
+  const { path } = await create('yml', 'digest', { username: 'me', password: 'a\nb' });
+  expect((await readByBruno(path, 'yml')).digest.password).toBe('a\nb');
+});
+
+const ymlWithAuth = (auth: string): string =>
+  `info:\n  name: r\n  type: http\nhttp:\n  method: GET\n  url: https://api.test/\n  auth:\n    type: oauth2\n${auth}`;
+const NESTED = '    flow: client_credentials\n    accessTokenUrl: https://id.test/token\n'
+  + '    credentials:\n      clientId: 12345\n      clientSecret: S\n';
+
+it('adds nothing to a .yml block beyond what the edit names', async () => {
+  const root = await collection('yml', { 'r.yml': ymlWithAuth(NESTED) });
+  expect(await edit(join(root, 'r.yml'), 'oauth2', { scope: 'write' })).toMatchObject({ success: true });
+  const text = await fs.readFile(join(root, 'r.yml'), 'utf8');
+  expect(text).toContain('scope: write');
+  expect(text).not.toMatch(/placement|autoFetchToken/);
+});
+
+it('leaves a cleared field out of a .yml block, as Bruno does', async () => {
+  const { path } = await create('yml', 'oauth2', CLIENT);
+  expect(await edit(path, 'oauth2', { clientSecret: '', scope: '' })).toMatchObject({ success: true });
+  expect(await fs.readFile(path, 'utf8')).not.toMatch(/clientSecret|scope/);
+});
+
+it.each(['header', '5', '[a]', 'null'])('reads a .yml block whose token placement is %s', async (placement) => {
+  const root = await collection('yml', { 'r.yml': ymlWithAuth(`${NESTED}    tokenConfig:\n      placement: ${placement}\n`) });
+  expect(await edit(join(root, 'r.yml'), 'oauth2', { scope: 'write' })).toMatchObject({ success: true });
+});
+
+it('makes a .yml graphql request an http one when it gets another kind of body', async () => {
+  const { path } = await create('yml', 'none', {}, { method: 'POST', body: { type: 'graphql', content: '{ a }' } });
+  expect(await createRequestBuilder().updateRequest(path, { body: { type: 'json', content: '{"a":1}' } })).toMatchObject({ success: true });
+  const { type, request } = await parseRequest(await fs.readFile(path, 'utf8'), { format: 'yml' });
+  expect({ type, body: request.body }).toMatchObject({ type: 'http-request', body: { mode: 'json', json: '{"a":1}' } });
+});
+
 describe.each(FORMATS)('a run of a .%s file', (format) => {
   const answer = (body: object): Response =>
     new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } });
@@ -252,7 +323,7 @@ describe.each(FORMATS)('a run of a .%s file', (format) => {
   /** The form sent to the token endpoint and the header of the request after it. */
   async function run(root: string) {
     mockFetch.mockReset();
-    mockFetch.mockResolvedValueOnce(answer({ access_token: 'TOKEN' })).mockResolvedValueOnce(answer({}));
+    mockFetch.mockResolvedValueOnce(answer({ access_token: 'TOKEN', id_token: 'ID' })).mockResolvedValueOnce(answer({}));
     const { groups } = await RequestExecutor.executeCollection(root, { variables: { pw: 'P', secret: 'S' } });
     const [token, request] = mockFetch.mock.calls;
     return {
@@ -261,6 +332,7 @@ describe.each(FORMATS)('a run of a .%s file', (format) => {
       form: Object.fromEntries(new URLSearchParams(token?.[1].body)),
       tokenHeader: token?.[1].headers.Authorization,
       sent: request?.[1].headers.Authorization,
+      url: request?.[0],
     };
   }
   const client = { grant_type: 'client_credentials', client_id: 'app', client_secret: 'S', scope: 'read' };
@@ -270,12 +342,38 @@ describe.each(FORMATS)('a run of a .%s file', (format) => {
     const { collectionPath } = await create(format, 'oauth2', config);
     expect(await run(collectionPath)).toEqual({
       warnings: undefined, tokenUrl: 'https://id.test/token', form, tokenHeader: undefined, sent: 'Bearer TOKEN',
+      url: 'https://api.test/',
     });
   });
 
   it.each([[CLIENT, client], [PASSWORD, password]])('gets a token with what Bruno wrote, for $grantType', async (config, form) => {
     const root = await collection(format, { [`r.${format}`]: writtenByBruno(format, { ...config, ...CLIENT_EDITOR }) });
     expect(await run(root)).toMatchObject({ warnings: undefined, form, sent: 'Bearer TOKEN' });
+  });
+
+  it.each([
+    [{ tokenHeaderPrefix: 'Token' }, { sent: 'Token TOKEN' }],
+    [{ tokenHeaderPrefix: '' }, { sent: 'TOKEN' }],
+    [{ tokenSource: 'id_token' }, { sent: 'Bearer ID' }],
+    [{ tokenPlacement: 'url' }, { sent: undefined, url: 'https://api.test/?access_token=TOKEN' }],
+    [{ tokenPlacement: 'url', tokenQueryKey: 'tk' }, { sent: undefined, url: 'https://api.test/?tk=TOKEN' }],
+  ])('puts the token where the file says, for %j', async (change, sent) => {
+    const { collectionPath } = await create(format, 'oauth2', { ...CLIENT, ...change });
+    expect(await run(collectionPath)).toMatchObject({ warnings: undefined, ...sent });
+  });
+
+  it('sends the additional parameters of the token request', async () => {
+    const parameter = (name: string, sendIn: string) => ({ name, value: '{{pw}}', sendIn, enabled: true });
+    const additionalParameters = {
+      token: [parameter('audience', 'body'), parameter('X-Tenant', 'headers'), parameter('realm', 'queryparams')],
+    };
+    const root = await collection(format, {
+      [`r.${format}`]: writtenByBruno(format, { ...CLIENT, ...CLIENT_EDITOR, additionalParameters }),
+    });
+    expect(await run(root)).toMatchObject({
+      warnings: undefined, form: { ...client, audience: 'P' }, tokenUrl: 'https://id.test/token?realm=P', sent: 'Bearer TOKEN',
+    });
+    expect(mockFetch.mock.calls[0][1].headers).toMatchObject({ 'X-Tenant': 'P' });
   });
 
   it('sends the client as basic auth when the file says so', async () => {
@@ -305,5 +403,65 @@ it.each(['authorization_code', 'implicit'])('names the grant %s of a nested .yml
   expect(warnings).toEqual([expect.stringContaining(`auth type "oauth2" with grant "${flow}" is not applied`)]);
   expect(applyAuth({ type: 'oauth2', flow }, {}, (v) => v, [], [], undefined, undefined, 'grpc')).toMatchObject({
     outcome: 'refused', reason: expect.stringContaining(`with grant "${flow}" cannot be applied`),
+  });
+});
+
+it('sends a client id that YAML reads as a number', async () => {
+  const root = await collection('yml', { 'r.yml': ymlWithAuth(NESTED) });
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(async () => new Response('{"access_token":"TOKEN"}'));
+  await RequestExecutor.executeCollection(root, {});
+  expect(new URLSearchParams(mockFetch.mock.calls[0][1].body).get('client_id')).toBe('12345');
+  expect(mockFetch.mock.calls[1][1].headers.Authorization).toBe('Bearer TOKEN');
+});
+
+it('names the token source that the endpoint did not answer with', async () => {
+  const { collectionPath } = await create('yml', 'oauth2', { ...CLIENT, tokenSource: 'id_token' });
+  mockFetch.mockReset();
+  mockFetch.mockImplementation(async () => new Response('{"access_token":"TOKEN"}'));
+  const { groups } = await RequestExecutor.executeCollection(collectionPath, {});
+  expect(groups[0].results[0].error).toContain('oauth2 token endpoint returned 200 and no id_token');
+});
+
+it('refuses a token in the query of a gRPC request, and gives one to a WebSocket', () => {
+  const auth = { type: 'oauth2', flow: 'client_credentials', tokenConfig: { placement: { query: 'tk' } } };
+  const apply = (transport: 'grpc' | 'ws') => applyAuth(auth, {}, (v) => v, [], [], undefined, 'TOKEN', transport);
+  expect(apply('grpc')).toMatchObject({ outcome: 'refused', reason: expect.stringContaining('no query string') });
+  expect(apply('ws')).toEqual({ outcome: 'query', key: 'tk', value: 'TOKEN' });
+});
+
+it('prefers the header when a .yml block names both places for the token', () => {
+  const headers: Record<string, string> = {};
+  const placement = { header: 'X', query: 'q' };
+  applyAuth({ type: 'oauth2', flow: 'client_credentials', tokenConfig: { placement } }, headers, (v) => v, [], [], undefined, 'TOKEN');
+  expect(headers).toEqual({ Authorization: 'X TOKEN' });
+});
+
+describe('an additional parameter of the token request', () => {
+  const bru = (parameters: object[]): string =>
+    writtenByBruno('bru', { ...CLIENT, ...CLIENT_EDITOR, additionalParameters: { token: parameters } });
+  const send = async (files: Record<string, string>, variables = {}) => {
+    mockFetch.mockReset();
+    mockFetch.mockImplementation(async () => new Response('{"access_token":"TOKEN"}'));
+    const { groups } = await RequestExecutor.executeCollection(await collection('bru', files), { variables });
+    return groups[0].results;
+  };
+  const audience = { name: 'audience', value: 'a', sendIn: 'body', enabled: true };
+
+  it('is not sent when it is switched off', async () => {
+    await send({ 'r.bru': bru([{ ...audience, enabled: false }]) });
+    expect(mockFetch.mock.calls[0][1].body).not.toContain('audience');
+  });
+
+  it('keeps two tokens apart', async () => {
+    await send({ 'r.bru': bru([audience]), 's.bru': bru([{ ...audience, value: 'b' }]) });
+    expect(mockFetch.mock.calls.filter(([url]) => url === 'https://id.test/token')).toHaveLength(2);
+  });
+
+  it('is named, without its value, when it cannot be a header', async () => {
+    const [{ error }] = await send({ 'r.bru': bru([{ ...audience, value: '{{v}}', sendIn: 'headers' }]) }, { v: 'top\nsecret' });
+    expect(error).toContain('oauth2 token request failed: the additional parameter "audience" cannot be sent as a header');
+    expect(error).not.toContain('secret');
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 });

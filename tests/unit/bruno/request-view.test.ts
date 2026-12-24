@@ -621,6 +621,18 @@ ${line}
     ]);
   });
 
+  it.each([['grpc', 'grpc'], ['websocket', 'websocket']])('shows the auth of a %s request', (type, block) => {
+    expect(viewYaml(`info:
+  name: A
+  type: ${type}
+${block}:
+  url: wss://api.example.com
+  auth:
+    type: bearer
+    token: "{{t}}"
+`).auth).toEqual({ mode: 'bearer', config: { token: '{{t}}' } });
+  });
+
   it.each(['ntlm', 'wsse'])('warns that %s auth is stored but never sent', (mode) => {
     const view = viewYaml(`info:
   name: A
