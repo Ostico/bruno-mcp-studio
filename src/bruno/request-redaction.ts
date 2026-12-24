@@ -32,8 +32,7 @@ const PLACEHOLDER_USERINFO = /^(?:\{\{[^{}]*\}\})?:?(?:\{\{[^{}]*\}\})?$/;
 const EARLIER_SCHEMES = /^(?:[^/\\?#@]*:\/{2,})*(?=[^/\\?#@]*:\/{2,})/;
 
 /**
- * What comes before the host in a URL the parser refuses: anything with `://`, then
- * the ways to misspell that. A path can start with two slashes too, so without a
+ * What comes before the host: anything with `://`, then the ways to misspell that. A path can start with two slashes too, so without a
  * colon or a known scheme it counts only when a `user:` follows.
  */
 const BEFORE_HOST = new RegExp([
@@ -41,7 +40,7 @@ const BEFORE_HOST = new RegExp([
   '[a-z][a-z0-9+.-]*:[/\\\\]',
   '(?:https?|wss?):',
   '(?:https?|wss?|grpcs?);?[/\\\\]{2,}',
-  '(?:\\{\\{[^{}]*\\}\\}[/\\\\]{2,}|[/\\\\]+)(?=[^/\\\\?#@]*:)',
+  '(?:\\{\\{[^{}]*\\}\\}[/\\\\]{2,}|[/\\\\]+)(?=[^/?#@]*:)',
 ].map((form) => `^${form}`).join('|'), 'i');
 
 /**
@@ -53,10 +52,9 @@ const BEFORE_HOST = new RegExp([
  * the input is returned byte-for-byte (so ordinary reported URLs are unchanged),
  * and a `{{placeholder}}` stays, which names a variable instead of repeating one.
  *
- * The parser says whether a URL has userinfo, when it can read it. The URLs a
- * refusal reports are often the ones it cannot: a variable left without a value, or
- * a password with a `/` in it, with the other secrets already filled in. Those are
- * read as text. Only the text is ever changed, so the rest stays as it was written.
+ * Works on the text and never on a parsed URL. The URLs a refusal reports are often
+ * the ones the parser cannot read: a variable left without a value, or a password
+ * with a `/` in it, with the other secrets already filled in.
  *
  * One case cannot be told apart: in `https://u:12/x@host` the parser, and so the
  * request, sees the host `u` and the port 12. Such a URL is shown as it is.
@@ -81,9 +79,6 @@ export function redactUrl(raw: string, extraSecretNames: readonly string[] = [])
 function maskUserinfo(text: string): string {
   const earlier = EARLIER_SCHEMES.exec(text)?.[0] ?? '';
   const url = text.slice(earlier.length);
-  const parsed = URL.canParse(url) ? new URL(url) : undefined;
-  if (parsed?.host && !parsed.username && !parsed.password) return text;
-
   const before = earlier + (BEFORE_HOST.exec(url)?.[0] ?? '');
   const rest = text.slice(before.length);
   // Only the schemes of the web read a backslash as a slash.
