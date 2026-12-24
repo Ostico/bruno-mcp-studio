@@ -196,6 +196,8 @@ describe('redactUrl', () => {
     ['https://h/%23access_token%3DSECRET%26a%3D1', 'https://h/%23access_token%3DREDACTED%26a%3D1'],
     ['https://h/%23a%3D1%26access_token%3DSECRET', 'https://h/%23a%3D1%26access_token%3DREDACTED'],
     ['https://h/?a=1%23token%3DSEC%2FRET&b=2', 'https://h/?a=1%23token%3DREDACTED&b=2'],
+    ['https://h/?x%23token=SECRET&b=2', 'https://h/?x%23token=REDACTED&b=2'],
+    ['https://h/%23token%3DSEC%25RET%2', 'https://h/%23token%3DREDACTED'],
     // The `#` can be a character of the secret.
     ['https://h/?token=SEC#RET', 'https://h/?token=REDACTED#REDACTED'],
     ['https://h/?token=SECRET&a=1#top', 'https://h/?token=REDACTED&a=1#top'],
@@ -216,6 +218,10 @@ describe('redactUrl', () => {
       expect(Date.now() - start).toBeLessThan(1000);
     },
   );
+
+  it('masks a value of many megabytes', () => {
+    expect(redactUrl(`https://h/%23token%3D${'a'.repeat(1e7)}`)).toBe('https://h/%23token%3DREDACTED');
+  });
 
   it.each(['https://api.test/{{id}}?token={{token}}', 'https://api.test:{{port}}/?token={{token}}', 'https://h/?token=%7B%7Btoken%7D%7D'])(
     'keeps a placeholder, which is not a secret, in %s', (raw) => {

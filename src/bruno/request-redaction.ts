@@ -140,9 +140,9 @@ function isSecretName(name: string, secretNames: ReadonlySet<string>): boolean {
 /** `settings.encodeUrl` makes a fragment a part of the path, or of the last value. */
 function maskEncodedFragment(text: string, secretNames: ReadonlySet<string>): string {
   return text.replace(
-    /(%23|%26)([\w.~-]*)%3D((?:(?!%26)[^&#])*)/gi,
-    (pair, mark: string, name: string, value: string) =>
-      secretNames.has(name.toLowerCase()) && !PLACEHOLDER.test(value) ? `${mark}${name}%3DREDACTED` : pair,
+    /(%23|%26)([\w.~-]*)(%3D|=)([^&#%]*(?:%(?!26)[^&#%]*)*)/gi,
+    (pair, mark: string, name: string, equals: string, value: string) =>
+      secretNames.has(name.toLowerCase()) && !PLACEHOLDER.test(value) ? `${mark}${name}${equals}REDACTED` : pair,
   );
 }
 
