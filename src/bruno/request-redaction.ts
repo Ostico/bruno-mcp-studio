@@ -23,14 +23,26 @@ const SECRET_QUERY_PARAMS = new Set([
 const PLACEHOLDER = /^(?:\{\{[^{}]*\}\}|%7B%7B[^{}%]*%7D%7D)$/i;
 
 /** A user name, a password, or both, that nothing was filled into. */
-const PLACEHOLDER_USERINFO = /^(?:\{\{[^{}]*\}\})?(?::|%3A)?(?:\{\{[^{}]*\}\})?$/i;
+const PLACEHOLDER_USERINFO = /^(?:\{\{[^{}]*\}\})?:?(?:\{\{[^{}]*\}\})?$/;
 
 /**
- * What comes before the host: a scheme, or the variable that should have held one,
- * with the slashes. Repeated, because `settings.encodeUrl` puts `http://` before a
- * scheme it does not recognise. Reading too much here is harmless: it is kept.
+ * Schemes in front of the last one. `settings.encodeUrl` puts `http://` before a
+ * scheme it does not recognise, and the parser then reads that scheme as the host.
  */
-const BEFORE_HOST = /^(?:(?:[a-z][a-z0-9+.-]*|\{\{[^{}]*\}\})?(?:[:;]?[/\\]{2,}|:[/\\])|^[/\\])*/i;
+const EARLIER_SCHEMES = /^(?:[^/\\?#@]*:\/{2,})*(?=[^/\\?#@]*:\/{2,})/;
+
+/**
+ * What comes before the host in a URL the parser refuses: anything with `://`, then
+ * the ways to misspell that. A path can start with two slashes too, so without a
+ * colon or a known scheme it counts only when a `user:` follows.
+ */
+const BEFORE_HOST = new RegExp([
+  '[^/\\\\?#@]*:[/\\\\]{2,}',
+  '[a-z][a-z0-9+.-]*:[/\\\\]',
+  '(?:https?|wss?):',
+  '(?:https?|wss?|grpcs?);?[/\\\\]{2,}',
+  '(?:\\{\\{[^{}]*\\}\\}[/\\\\]{2,}|[/\\\\]+)(?=[^/\\\\?#@]*:)',
+].map((form) => `^${form}`).join('|'), 'i');
 
 /**
  * Redact secrets from a URL before it is returned to the caller or embedded in
@@ -41,9 +53,10 @@ const BEFORE_HOST = /^(?:(?:[a-z][a-z0-9+.-]*|\{\{[^{}]*\}\})?(?:[:;]?[/\\]{2,}|
  * the input is returned byte-for-byte (so ordinary reported URLs are unchanged),
  * and a `{{placeholder}}` stays, which names a variable instead of repeating one.
  *
- * Works on the text and never on a parsed URL. The URLs a refusal reports are the
- * ones the parser gives up on: a variable left without a value, or a password with
- * a `/` in it, with the other secrets already filled in.
+ * The parser says whether a URL has userinfo, when it can read it. The URLs a
+ * refusal reports are often the ones it cannot: a variable left without a value, or
+ * a password with a `/` in it, with the other secrets already filled in. Those are
+ * read as text. Only the text is ever changed, so the rest stays as it was written.
  *
  * One case cannot be told apart: in `https://u:12/x@host` the parser, and so the
  * request, sees the host `u` and the port 12. Such a URL is shown as it is.
@@ -59,25 +72,32 @@ export function redactUrl(raw: string, extraSecretNames: readonly string[] = [])
   // eslint-disable-next-line no-control-regex
   const text = raw.replace(/^[\0-\x20]+|[\t\r\n]/g, '');
   const secretNames = new Set([...SECRET_QUERY_PARAMS, ...extraSecretNames.map(n => n.toLowerCase())]);
-  const masked = maskParameters(maskUserinfo(text), secretNames);
+  // Parameters first, or the `@` in a token would read as the end of a password.
+  // Then again: a `?` in a password can hide the first one.
+  const masked = maskParameters(maskUserinfo(maskParameters(text, secretNames)), secretNames);
   return masked === text ? raw : masked;
 }
 
 function maskUserinfo(text: string): string {
-  const before = BEFORE_HOST.exec(text)![0];
+  const earlier = EARLIER_SCHEMES.exec(text)?.[0] ?? '';
+  const url = text.slice(earlier.length);
+  const parsed = URL.canParse(url) ? new URL(url) : undefined;
+  if (parsed?.host && !parsed.username && !parsed.password) return text;
+
+  const before = earlier + (BEFORE_HOST.exec(url)?.[0] ?? '');
   const rest = text.slice(before.length);
   // Only the schemes of the web read a backslash as a slash.
-  const authority = rest.split(/^(?:http|ws)s?:/i.test(before) ? /[/\\?#]/ : /[/?#]/, 1)[0]!;
+  const authority = rest.split(/^(?:http|ws)s?:/i.test(url) ? /[/\\?#]/ : /[/?#]/, 1)[0]!;
 
   const inAuthority = endOfLastAt(authority);
   if (inAuthority > 0) {
-    const userinfo = authority.slice(0, inAuthority).replace(/(?:@|%40)$/i, '');
+    const userinfo = authority.slice(0, inAuthority).replace(/(?:@|%40)$/, '');
     return PLACEHOLDER_USERINFO.test(userinfo) ? text : before + rest.slice(inAuthority);
   }
   // `u:se/cret@host`: the password ended the authority early, and what is left of
   // it stands where a port would. The mark says that something is missing.
   const later = endOfLastAt(rest);
-  return later === 0 || endsInPort(authority) ? text : `${before}REDACTED@${rest.slice(later)}`;
+  return later === 0 || isHost(authority) ? text : `${before}REDACTED@${rest.slice(later)}`;
 }
 
 /** The index after the last `@`, or 0. `settings.encodeUrl` can have encoded it. */
@@ -87,8 +107,10 @@ function endOfLastAt(text: string): number {
 }
 
 /** Whether an authority is a host alone, or one with a port or a variable for it. */
-function endsInPort(authority: string): boolean {
-  const [, port = ''] = authority.replace(/^\[[^\]]*\]/, '').split(/(?::|%3A)(.*)/is);
+function isHost(authority: string): boolean {
+  const [host, port] = authority.replace(/^\[[^\]]*\]/, 'ipv6').split(/(?::|%3A)(.*)/is);
+  if (port === undefined) return true;
+  if (host === '') return false;
   if (port.includes('{{')) return /^(?:\d|\{\{[^{}]*\}\})+$/.test(port);
   return /^\d*$/.test(port) && Number(port) <= 65535;
 }

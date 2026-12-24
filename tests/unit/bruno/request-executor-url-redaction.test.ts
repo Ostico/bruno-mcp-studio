@@ -59,6 +59,11 @@ describe('redactUrl', () => {
       ['https://u:S/CR@ET@api.test/p', 'https://REDACTED@api.test/p'],
       ['u:SEC/RET@api.test:50051', 'REDACTED@api.test:50051'],
       ['{{scheme}}://u:SEC/RET@api.test', '{{scheme}}://REDACTED@api.test'],
+      ['https://:#SECRET@h', 'https://REDACTED@h'],
+      ['https://u:SEC?a=RET@h/?token=SECRET', 'https://REDACTED@h/?token=REDACTED'],
+      ['https://u:{{a}}1SEC/RET@h', 'https://REDACTED@h'],
+      ['https://u:1SEC/RET@h', 'https://REDACTED@h'],
+      ['http://u:SEC\\RET@h', 'http://REDACTED@h'],
       // Digits alone can be a password too.
       ['https://u:65536/RET@api.test', 'https://REDACTED@api.test'],
       ['https://u:{{a}}SEC/RET@api.test', 'https://REDACTED@api.test'],
@@ -86,7 +91,22 @@ describe('redactUrl', () => {
       ['https:/u:SECRET@h:{{port}}/x', 'https:/h:{{port}}/x'],
       ['https;//u:SECRET@h', 'https;//h'],
       ['http://http://u:SECRET@h', 'http://http://h'],
-      ['https:u:SECRET@h/x', 'h/x'],
+      ['https:u:SECRET@h/x', 'https:h/x'],
+      ['https:u:SEC/RET@h/x', 'https:REDACTED@h/x'],
+      ['http:h.test/p?token=SEC@RET', 'http:h.test/p?token=REDACTED'],
+      ['grpc:/u:SECRET@h:50051', 'grpc:/h:50051'],
+      ['https//u:SECRET@h', 'https//h'],
+      ['https ://u:SECRET@h', 'https ://h'],
+      ['\u00a0https://u:SECRET@h', '\u00a0https://h'],
+      ['"https://u:SECRET@h"', '"https://h"'],
+      ['1http://u:SECRET@h', '1http://h'],
+      ['http{{s}}://u:SECRET@h/p', 'http{{s}}://h/p'],
+      ['{{a}}{{b}}://u:SECRET@h', '{{a}}{{b}}://h'],
+      ['http://http{{s}}://u%3ASECRET%40h/p', 'http://http{{s}}://h/p'],
+      ['grpc://DOM\\\\SECRET:x@h', 'grpc://h'],
+      ['grpc://u:\\SEC\\\\RET@h', 'grpc://h'],
+      ['https://h:99999/?token=SEC@RET', 'https://h:99999/?token=REDACTED'],
+      ['https://h:abc/?a=1&token=SEC%40RET&b=2', 'https://h:abc/?a=1&token=REDACTED&b=2'],
       ['ht\ttps://u:SECRET@h:{{port}}', 'https://h:{{port}}'],
       ['\u0001 https://u:SECRET@h:{{port}}', 'https://h:{{port}}'],
       ['https://h:{{port}}/?to\tken=SECRET', 'https://h:{{port}}/?token=REDACTED'],
@@ -102,8 +122,8 @@ describe('redactUrl', () => {
     });
 
     it('masks the parameter an api key was sent under', () => {
-      expect(redactUrl('http://api.test:{{port}}/p?CustKey=SECRET', ['custkey']))
-        .toBe('http://api.test:{{port}}/p?CustKey=REDACTED');
+      expect(redactUrl('http://api.test:{{port}}/p?custKey=SECRET', ['CustKey']))
+        .toBe('http://api.test:{{port}}/p?custKey=REDACTED');
     });
   });
 
@@ -117,6 +137,15 @@ describe('redactUrl', () => {
     'http://h:/u/a@b.test',
     'https://h\\a@b.test',
     'https://h:abc/p',
+    'https://h.test//me@x.test',
+    'https://h.test//a%40b/c',
+    'https://h.test//x:y/me@x.test',
+    'https://http:80/u/me@x.test',
+    'http:h.test/u/me@x.test',
+    '{{base}}//me@x.test',
+    '{{base}}//a/b:c/me@x.test',
+    '/me@x.test',
+    'h.test//me@x.test',
     'http://a b/users/a@b.test',
     'localhost:3000/users/a@b.test',
     '{{baseUrl}}/users/a@b.test',
