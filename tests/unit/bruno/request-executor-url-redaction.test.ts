@@ -235,3 +235,41 @@ describe('redactUrl', () => {
     },
   );
 });
+
+describe('redactUrl, on a secret that looks like another part of a URL', () => {
+  it.each([
+    ['https://u:SEC://RET@api.test/p', 'https://REDACTED@api.test/p'],
+    ['https://u:SE://C://RET@api.test/p', 'https://REDACTED@api.test/p'],
+  ])('keeps no start of the password in %s', (url, shown) => {
+    expect(redactUrl(url)).toBe(shown);
+  });
+
+  it.each([
+    ['http://myscheme://u:p@api.test/p', 'http://myscheme://api.test/p'],
+    ['{{scheme}}://u:p@api.test/p', '{{scheme}}://api.test/p'],
+  ])('still keeps the scheme of %s', (url, shown) => {
+    expect(redactUrl(url)).toBe(shown);
+  });
+
+  it.each([
+    'https://api.test/?page=REDACTED#top',
+    'https://api.test/?token=REDACTED&page=REDACTED#top',
+  ])('keeps the fragment after a value that only reads as masked, in %s', (url) => {
+    expect(redactUrl(url)).toBe(url);
+  });
+
+  it.each([
+    ['https://api.test/?token=SEC#RET', 'https://api.test/?token=REDACTED#REDACTED'],
+    ['https://api.test/?token=SEC&x#top', 'https://api.test/?token=REDACTED&x#top'],
+  ])('replaces the fragment only right after a secret, in %s', (url, shown) => {
+    expect(redactUrl(url)).toBe(shown);
+  });
+
+  it.each([
+    ['https://api.test/?a=1%23%2574oken%3DSECRET', 'https://api.test/?a=1%23%2574oken%3DREDACTED'],
+    ['https://api.test/?a=1%23corp%2520sig%3DSECRET', 'https://api.test/?a=1%23corp%2520sig%3DREDACTED'],
+    ['https://api.test/?a=1%23x%3D1%26corp%2520sig%3DSECRET', 'https://api.test/?a=1%23x%3D1%26corp%2520sig%3DREDACTED'],
+  ])('reads an encoded name in the encoded fragment of %s', (url, shown) => {
+    expect(redactUrl(url, ['corp sig'])).toBe(shown);
+  });
+});

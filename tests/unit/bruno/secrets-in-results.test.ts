@@ -10,7 +10,7 @@
 import * as fs from 'node:fs/promises';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
 import { checkedFetch } from '../../../src/bruno/checked-fetch';
-import { describeJsonParseFailure } from '../../../src/bruno/json-body';
+import { describeJsonParseFailure, describeJsonSyntaxError } from '../../../src/bruno/json-body';
 import { validateUrl } from '../../../src/bruno/url-validator';
 import { crashedRequestResult, skippedRequestResult } from '../../../src/bruno/run-result-builders';
 
@@ -248,6 +248,13 @@ describe('a request the run skips', () => {
 });
 
 describe('a JSON text that does not parse', () => {
+  it.each([
+    ['['.repeat(200_000), 'syntax error'],
+    ['['.repeat(200_000) + ']'.repeat(200_000), undefined],
+  ])('tells a broken text nested too deep from a valid one', (text, problem) => {
+    expect(describeJsonSyntaxError(text)).toBe(problem);
+  });
+
   it('gives the position in the GraphQL variables, not the text', async () => {
     const result = await run(GRAPHQL, SECRET);
 

@@ -73,7 +73,19 @@ function describe(error: ParseError | undefined): string | undefined {
  */
 export function describeJsonSyntaxError(text: string): string | undefined {
   if (text.trim() === '') return undefined;
-  return describe(firstJsonSyntaxError(text, { disallowComments: false }));
+  const error = describe(firstJsonSyntaxError(text, { disallowComments: false }));
+  // No error can also mean nested too deep to read. `JSON.parse` has no such limit,
+  // but it refuses a comment, which is not an error here.
+  return error ?? (isJson(stripJsonComments(text)) ? undefined : 'syntax error');
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /**

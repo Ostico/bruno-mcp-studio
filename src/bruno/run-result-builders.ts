@@ -9,6 +9,7 @@
  * types these return; this holds the code that builds them.
  */
 
+import { apiKeyNames } from './auth-apply.js';
 import { type ParsedRequest } from './request-discovery.js';
 import { redactUrl } from './request-redaction.js';
 import { type ResolvedGroup } from './run-plan.js';
@@ -21,9 +22,7 @@ import type {
 /** The URL as the file has it, less any credential written into it. */
 function storedUrl(req: ParsedRequest): string {
   const { url, auth } = req.yaml.http ?? {};
-  // `.bru` files are read as `api-key`, and `.yml` files can say either.
-  const keyName = typeof auth === 'object' && ['apikey', 'api-key'].includes(auth.type) ? auth.key : undefined;
-  return redactUrl(url ?? '', typeof keyName === 'string' ? [keyName] : []);
+  return redactUrl(url ?? '', apiKeyNames(auth, (name) => name));
 }
 
 /**

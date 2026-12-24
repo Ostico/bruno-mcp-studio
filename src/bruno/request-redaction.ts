@@ -28,8 +28,9 @@ const PLACEHOLDER_USERINFO = /^(?:\{\{[^{}]*\}\})?:?(?:\{\{[^{}]*\}\})?$/;
 /**
  * Schemes in front of the last one. `settings.encodeUrl` puts `http://` before a
  * scheme it does not recognise, and the parser then reads that scheme as the host.
+ * A scheme holds no colon: in `u:se://cret@host` those are a user name and a password.
  */
-const EARLIER_SCHEMES = /^(?:[^/\\?#@]*:\/{2,})*(?=[^/\\?#@]*:\/{2,})/;
+const EARLIER_SCHEMES = /^(?:[^/\\?#@:]*:\/{2,})*(?=[^/\\?#@:]*:\/{2,})/;
 
 /**
  * What comes before the host: anything with `://`, then the ways to misspell that.
@@ -38,7 +39,7 @@ const EARLIER_SCHEMES = /^(?:[^/\\?#@]*:\/{2,})*(?=[^/\\?#@]*:\/{2,})/;
  * slashes: from each of them, a long run of backslashes takes seconds.
  */
 const BEFORE_HOST = new RegExp([
-  '[^/\\\\?#@]*:[/\\\\]{2,}',
+  '[^/\\\\?#@:]*:[/\\\\]{2,}',
   '[a-z][a-z0-9+.-]*:[/\\\\]',
   '(?:https?|wss?):',
   '(?:https?|wss?|grpcs?);?[/\\\\]{2,}',
@@ -116,18 +117,20 @@ function isHost(authority: string): boolean {
 }
 
 function maskParameters(text: string, secretNames: ReadonlySet<string>): string {
+  let lastIsSecret = false;
   const mask = (part: string): string => part.replace(
     /([?&#])([^=?&#]*)=([^&#]*)/g,
     (pair, mark: string, name: string, value: string) => {
-      const secret = isSecretName(name, secretNames) && !PLACEHOLDER.test(value);
-      return secret ? `${mark}${name}=REDACTED` : pair;
+      lastIsSecret = isSecretName(name, secretNames) && !PLACEHOLDER.test(value);
+      return lastIsSecret ? `${mark}${name}=REDACTED` : pair;
     },
   );
   const hash = text.indexOf('#');
   if (hash === -1) return mask(text);
   const shown = mask(text.slice(0, hash));
-  // A `#` right after a secret can be part of it.
-  return shown + (shown.endsWith('=REDACTED') ? '#REDACTED' : mask(text.slice(hash)));
+  // A `#` right after a secret can be part of it. The value alone does not tell: a
+  // parameter that is no secret can have the text REDACTED too.
+  return shown + (lastIsSecret && shown.endsWith('=REDACTED') ? '#REDACTED' : mask(text.slice(hash)));
 }
 
 /** `settings.encodeUrl` encodes a name that was already encoded, so it is decoded twice. */
@@ -140,9 +143,9 @@ function isSecretName(name: string, secretNames: ReadonlySet<string>): boolean {
 /** `settings.encodeUrl` makes a fragment a part of the path, or of the last value. */
 function maskEncodedFragment(text: string, secretNames: ReadonlySet<string>): string {
   return text.replace(
-    /(%23|%26)([\w.~-]*)(%3D|=)([^&#%]*(?:%(?!26)[^&#%]*)*)/gi,
+    /(%23|%26)((?:[^&#%=]|%(?!23|26|3D))*)(%3D|=)([^&#%]*(?:%(?!26)[^&#%]*)*)/gi,
     (pair, mark: string, name: string, equals: string, value: string) =>
-      secretNames.has(name.toLowerCase()) && !PLACEHOLDER.test(value) ? `${mark}${name}${equals}REDACTED` : pair,
+      isSecretName(name, secretNames) && !PLACEHOLDER.test(value) ? `${mark}${name}${equals}REDACTED` : pair,
   );
 }
 

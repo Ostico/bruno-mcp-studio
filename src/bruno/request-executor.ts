@@ -47,6 +47,7 @@ import {
   shadowedCookieWarning,
   type RunCookieJar,
 } from './cookie-jar.js';
+import { apiKeyNames } from './auth-apply.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
 import { checkedFetch, holdsUserinfo } from './checked-fetch.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
@@ -312,10 +313,11 @@ async function executeSingleRequest(
     url: string,
     error: string,
     warnings: string[],
+    secretNames?: readonly string[],
   ): RequestExecutionResult => ({
     name: yaml.info.name,
     method,
-    url: redactUrl(url),
+    url: redactUrl(url, secretNames),
     status: 0,
     duration_ms: 0,
     tests: [],
@@ -408,10 +410,11 @@ async function executeSingleRequest(
         label: 'WS',
         target: wsTarget,
       });
+      const keyNames = apiKeyNames(yaml.websocket.auth, (value) => substitute(value, pre.vars), rootChain?.auth);
       if (pre.error) {
-        return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings);
+        return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings, keyNames);
       }
-      if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url), pre.warnings);
+      if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url, keyNames), pre.warnings);
       const outcome = await executeWebsocketRequest({
         request: yaml,
         vars: pre.vars,

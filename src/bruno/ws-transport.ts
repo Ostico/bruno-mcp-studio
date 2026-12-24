@@ -20,7 +20,7 @@
  */
 import { validateUrl, ssrfRemediation } from './url-validator.js';
 import { gateTls, pinnedLookup } from './transport-trust.js';
-import { applyAuth } from './auth-apply.js';
+import { apiKeyNames, applyAuth } from './auth-apply.js';
 import { transportHeaders } from './header-changes.js';
 import { substitute } from './env-loader.js';
 import { redactUrl, appendQueryCredential } from './request-redaction.js';
@@ -177,12 +177,13 @@ function refuse(
   url: string,
   error: string,
   warnings: string[],
+  secretNames?: readonly string[],
 ): TransportOutcome {
   return {
     result: {
       name: request.info.name,
       method: 'WS',
-      url: url ? redactUrl(url) : '',
+      url: url ? redactUrl(url, secretNames) : '',
       status: 0,
       duration_ms: 0,
       tests: [],
@@ -418,13 +419,16 @@ export async function executeWebsocketRequest(
     return refuse(request, '', 'Cannot execute a WebSocket request with an empty target', warnings);
   }
 
+  // Also for a refusal: the target can have the key in it, from a variable.
+  const secretNames = apiKeyNames(block.auth, subst, rootChain?.auth);
+
   const validation = await validateUrl(target, {
     allowedSchemes: WS_SCHEMES,
     defaultScheme: 'ws',
   });
   if (!validation.valid || !validation.normalisedUrl) {
     const remediation = validation.allowlistOverridable ? ` ${ssrfRemediation()}` : '';
-    return refuse(request, target, `Blocked: ${validation.reason ?? 'invalid target'}${remediation}`, warnings);
+    return refuse(request, target, `Blocked: ${validation.reason ?? 'invalid target'}${remediation}`, warnings, secretNames);
   }
 
   const authHeaders: Record<string, string> = {};
@@ -439,7 +443,7 @@ export async function executeWebsocketRequest(
     'ws',
   );
   if (disposition.outcome === 'refused') {
-    return refuse(request, target, disposition.reason, warnings);
+    return refuse(request, target, disposition.reason, warnings, secretNames);
   }
 
   // A `ws://` URL carries a query string exactly as an `http://` one does, which
@@ -584,7 +588,7 @@ export async function executeWebsocketRequest(
     // comes from inside `ws`, and a cross-realm builtin fails that test while
     // still carrying a perfectly good message.
     const detail = String((err as { message?: unknown })?.message ?? err);
-    return refuse(request, target, `WebSocket handshake was refused: ${detail}`, warnings);
+    return refuse(request, target, `WebSocket handshake was refused: ${detail}`, warnings, secretNames);
   }
 
   let stopReason: WebsocketResultDetail['stop_reason'] = 'closed';
@@ -859,7 +863,7 @@ export async function executeWebsocketRequest(
     result: {
       name: request.info.name,
       method: 'WS',
-      url: redactUrl(dialUrl, disposition.outcome === 'query' ? [disposition.key] : []),
+      url: redactUrl(dialUrl, secretNames),
       // The refusal sentinel, as for gRPC: the session's own outcome is in
       // `websocket`, and its presence is what says the socket was opened at all.
       status: 0,
