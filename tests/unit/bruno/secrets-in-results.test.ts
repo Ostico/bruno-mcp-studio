@@ -11,6 +11,7 @@ import * as fs from 'node:fs/promises';
 import { RequestExecutor } from '../../../src/bruno/request-executor';
 import { checkedFetch } from '../../../src/bruno/checked-fetch';
 import { describeJsonParseFailure } from '../../../src/bruno/json-body';
+import { validateUrl } from '../../../src/bruno/url-validator';
 import { crashedRequestResult, skippedRequestResult } from '../../../src/bruno/run-result-builders';
 
 jest.mock('node:fs/promises');
@@ -161,6 +162,40 @@ describe('a URL with a user name or password in it', () => {
 
     expect(result.groups[0]?.results[0]?.error).toContain(REFUSED);
     expect(JSON.stringify(result)).not.toContain(SECRET);
+  });
+});
+
+describe('the URL of a result', () => {
+  const withUrl = (url: string, settings = '') => HTTP.replace('https://api.example.com/r', url) + settings;
+
+  // A settings block turns URL encoding on, which rewrites the `@` before the URL is shown.
+  it.each(['', 'settings:\n  timeout: 1000\n', 'settings:\n  encodeUrl: false\n'])(
+    'never shows a password the parser stumbles on, with %j', async (settings) => {
+      for (const token of ['SUPER/SECRET', 'SUPER?SECRET', 'SUPER#SECRET', SECRET]) {
+        for (const url of ['https://u:{{token}}@h.example.com/p', 'u:{{token}}@h.example.com/p', '{{scheme}}://u:{{token}}@h.example.com/p']) {
+          const result = await run(withUrl(url, settings).replace('Bearer {{token}}', 'x'), token);
+
+          expect(JSON.stringify(result)).not.toMatch(/SUPER|SECRET/);
+          expect(result.groups[0]?.results[0]?.url).toContain('h.example.com');
+        }
+      }
+    },
+  );
+
+  it('masks the parameter of an api key in the address of a blocked redirect', async () => {
+    jest.mocked(validateUrl).mockResolvedValueOnce({ valid: true }).mockResolvedValueOnce({ valid: false, reason: 'no' });
+    mockFetch.mockImplementationOnce(async () => new Response(null, {
+      status: 302, headers: { location: `https://other.example.com/?custkey=${SECRET}` },
+    }));
+    const result = await run(`${HTTP}  auth:
+    type: apikey
+    key: custkey
+    value: other
+    placement: queryparams
+`, 'fine');
+
+    expect(result.groups[0]?.results[0]?.error)
+      .toBe('Redirect to https://other.example.com/?custkey=REDACTED blocked: no');
   });
 });
 

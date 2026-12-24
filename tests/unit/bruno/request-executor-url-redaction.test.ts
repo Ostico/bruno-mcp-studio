@@ -50,21 +50,54 @@ describe('redactUrl', () => {
     expect(redactUrl('not a url')).toBe('not a url');
   });
 
-  describe('a URL that does not parse', () => {
+  describe('a password that ends the authority early', () => {
     it.each([
-      // A password holding a character that ends the authority.
-      ['https://u:SEC/RET@api.test/p', 'https://api.test/p'],
-      ['https://u:SEC?RET@api.test/p', 'https://api.test/p'],
-      ['https://u:SEC#RET@api.test/p', 'https://api.test/p'],
-      ['https://u:S/CR@ET@api.test/p', 'https://api.test/p'],
+      ['https://u:SEC/RET@api.test/p', 'https://REDACTED@api.test/p'],
+      ['https://u:SEC?RET@api.test/p', 'https://REDACTED@api.test/p'],
+      ['https://u:SEC#RET@api.test/p', 'https://REDACTED@api.test/p'],
+      ['https://u:SEC\\RET@api.test/p', 'https://REDACTED@api.test/p'],
+      ['https://u:S/CR@ET@api.test/p', 'https://REDACTED@api.test/p'],
+      ['u:SEC/RET@api.test:50051', 'REDACTED@api.test:50051'],
+      ['{{scheme}}://u:SEC/RET@api.test', '{{scheme}}://REDACTED@api.test'],
+      // Digits alone can be a password too.
+      ['https://u:65536/RET@api.test', 'https://REDACTED@api.test'],
+      ['https://u:{{a}}SEC/RET@api.test', 'https://REDACTED@api.test'],
+      // As settings.encodeUrl leaves them.
+      ['https://u:SEC/RET%40api.test/p', 'https://REDACTED@api.test/p'],
+      ['http://{{scheme}}://u%3ASEC/RET%40api.test/p', 'http://{{scheme}}://REDACTED@api.test/p'],
+    ])('masks %s', (raw, shown) => {
+      expect(redactUrl(raw)).toBe(shown);
+    });
+  });
+
+  describe('a URL the parser refuses or misreads', () => {
+    it.each([
       ['ws://u:SECRET@api.test:99999/p', 'ws://api.test:99999/p'],
-      // A variable that has no value.
       ['http://u:SECRET@api.test:{{port}}/p', 'http://api.test:{{port}}/p'],
       ['http://api.test:{{port}}/p?a=1&token=SECRET&b=2', 'http://api.test:{{port}}/p?a=1&token=REDACTED&b=2'],
-      ['http://api.test:{{port}}/p?Api%2DKey=SECRET#x', 'http://api.test:{{port}}/p?Api%2DKey=REDACTED#x'],
-      ['http://api.test:{{port}}/p?=1&page=2', 'http://api.test:{{port}}/p?=1&page=2'],
+      ['http://api.test:{{port}}/p?Api%2DKey=SECRET', 'http://api.test:{{port}}/p?Api%2DKey=REDACTED'],
       ['{{host}}:{{port}}/p?token=SECRET', '{{host}}:{{port}}/p?token=REDACTED'],
-    ])('masks %s', (raw, shown) => {
+      ['{{scheme}}://u:SECRET@{{host}}/x', '{{scheme}}://{{host}}/x'],
+      ['http://{{scheme}}://u%3ASECRET%40api.test/p', 'http://{{scheme}}://api.test/p'],
+      ['{{scheme}}//u:SECRET@h/x', '{{scheme}}//h/x'],
+      ['//u:SECRET@h/x', '//h/x'],
+      ['/u:SECRET@h/x', '/h/x'],
+      ['https:///u:SECRET@h:{{port}}/x', 'https:///h:{{port}}/x'],
+      ['https:/u:SECRET@h:{{port}}/x', 'https:/h:{{port}}/x'],
+      ['https;//u:SECRET@h', 'https;//h'],
+      ['http://http://u:SECRET@h', 'http://http://h'],
+      ['https:u:SECRET@h/x', 'h/x'],
+      ['ht\ttps://u:SECRET@h:{{port}}', 'https://h:{{port}}'],
+      ['\u0001 https://u:SECRET@h:{{port}}', 'https://h:{{port}}'],
+      ['https://h:{{port}}/?to\tken=SECRET', 'https://h:{{port}}/?token=REDACTED'],
+      // A backslash is data in the authority of these, so the user name goes on.
+      ['grpc://u:12\\SECRET@h:50051', 'grpc://h:50051'],
+      // No scheme: `u:` reads as one.
+      ['u:SECRET@api.test/p', 'api.test/p'],
+      ['SECRET:x@api.test:443', 'api.test:443'],
+      ['10.0.0.5/ws?token=SECRET', '10.0.0.5/ws?token=REDACTED'],
+      ['api.test:8080/ws?token=SECRET', 'api.test:8080/ws?token=REDACTED'],
+    ])('masks %j', (raw, shown) => {
       expect(redactUrl(raw)).toBe(shown);
     });
 
@@ -72,38 +105,59 @@ describe('redactUrl', () => {
       expect(redactUrl('http://api.test:{{port}}/p?CustKey=SECRET', ['custkey']))
         .toBe('http://api.test:{{port}}/p?CustKey=REDACTED');
     });
-
-    it.each([
-      'https://{{host}}:{{port}}/users/a@b.test',
-      'https://{{host}}:{{port}}/users/a@b.test?page=1',
-      'http://a b/users/a@b.test',
-    ])('keeps the path of %s', (raw) => {
-      expect(redactUrl(raw)).toBe(raw);
-    });
   });
 
-  describe('a URL with no scheme', () => {
-    it.each([
-      ['u:SECRET@api.test/p', 'api.test/p'],
-      ['u:SECRET@api.test:50051', 'api.test:50051'],
-      ['SECRET:x@api.test:443', 'api.test:443'],
-      ['u:SEC/RET@api.test:50051', 'api.test:50051'],
-      ['10.0.0.5/ws?token=SECRET', '10.0.0.5/ws?token=REDACTED'],
-      ['api.test:8080/ws?token=SECRET', 'api.test:8080/ws?token=REDACTED'],
-      ['  u:SECRET@api.test/p', 'api.test/p'],
-      ['{{baseUrl}}/p?api_key=SECRET', '{{baseUrl}}/p?api_key=REDACTED'],
-    ])('masks %s', (raw, shown) => {
-      expect(redactUrl(raw)).toBe(shown);
-    });
-
-    it.each(['localhost:3000/users/a@b.test', '{{baseUrl}}/users/a@b.test', 'api.test:50051', ''])(
-      'returns %s unchanged', (raw) => {
-        expect(redactUrl(raw)).toBe(raw);
-      },
-    );
+  it.each([
+    'https://{{host}}:{{port}}/users/a@b.test',
+    'https://h:80{{q}}/?email=a@b.test',
+    'https://h:{{p}}{{q}}/?email=a%40b.test',
+    'http://[::1]:{{port}}/u/a@b.test',
+    'http://[::1]/u/a@b.test',
+    'http://h:65535/u/a@b.test',
+    'http://h:/u/a@b.test',
+    'https://h\\a@b.test',
+    'https://h:abc/p',
+    'http://a b/users/a@b.test',
+    'localhost:3000/users/a@b.test',
+    '{{baseUrl}}/users/a@b.test',
+    ' https://api.test/a\tb',
+    'https://api.test/p?=1&page=2#top',
+    'https://api.test/a/../b?tokens=1',
+    'https://{{user}}:{{pw}}@h/x',
+    '{{token}}@{{host}}',
+    'api.test:50051',
+    '',
+  ])('returns %j unchanged, with no secret in it', (raw) => {
+    expect(redactUrl(raw)).toBe(raw);
   });
 
-  it.each(['https://api.test/{{id}}?token={{token}}', 'https://api.test:{{port}}/?token={{token}}'])(
+  it('changes nothing but the secret', () => {
+    expect(redactUrl('{{base}}/a/../{{id}}?token=SECRET&x={{y}}&x=b c'))
+      .toBe('{{base}}/a/../{{id}}?token=REDACTED&x={{y}}&x=b c');
+  });
+
+  it.each([
+    ['https://h/#access_token=SECRET&a=1', 'https://h/#access_token=REDACTED&a=1'],
+    ['https://h/#/route?token=SECRET', 'https://h/#/route?token=REDACTED'],
+    ['https://h/?a=1#token=SECRET', 'https://h/?a=1#token=REDACTED'],
+    // The `#` can be a character of the secret.
+    ['https://h/?token=SEC#RET', 'https://h/?token=REDACTED#REDACTED'],
+    ['https://h/?token=SECRET&a=1#top', 'https://h/?token=REDACTED&a=1#top'],
+  ])('masks what a fragment holds, in %s', (raw, shown) => {
+    expect(redactUrl(raw)).toBe(shown);
+  });
+
+  it.each(['?', '#', '&', '@', '%40', ':', '%3A', '//', '{{', 'a', 'a:', '{{a}}', '1', ' ', '['])(
+    'reads a long run of %j without slowing down', (piece) => {
+      const start = Date.now();
+      redactUrl(`https://h:{{p}}/${piece.repeat(50_000)}`);
+      redactUrl(piece.repeat(50_000));
+      redactUrl(`https://u:${piece.repeat(50_000)}/@h`);
+      expect(Date.now() - start).toBeLessThan(1000);
+    },
+  );
+
+  it.each(['https://api.test/{{id}}?token={{token}}', 'https://api.test:{{port}}/?token={{token}}', 'https://h/?token=%7B%7Btoken%7D%7D'])(
     'keeps a placeholder, which is not a secret, in %s', (raw) => {
       expect(redactUrl(raw)).toBe(raw);
     },

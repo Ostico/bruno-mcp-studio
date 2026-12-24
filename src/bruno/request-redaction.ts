@@ -19,24 +19,34 @@ const SECRET_QUERY_PARAMS = new Set([
   'auth', 'authorization', 'sig', 'signature', 'session', 'sessionid',
 ]);
 
-/** A value nothing was filled into. */
-const PLACEHOLDER = /^\{\{[^{}]*\}\}$/;
+/** A value nothing was filled into, also after `settings.encodeUrl` encoded it. */
+const PLACEHOLDER = /^(?:\{\{[^{}]*\}\}|%7B%7B[^{}%]*%7D%7D)$/i;
 
-const WITH_SCHEME = /^\s*[a-z][a-z0-9+.-]*:\/\//i;
+/** A user name, a password, or both, that nothing was filled into. */
+const PLACEHOLDER_USERINFO = /^(?:\{\{[^{}]*\}\})?(?::|%3A)?(?:\{\{[^{}]*\}\})?$/i;
+
+/**
+ * What comes before the host: a scheme, or the variable that should have held one,
+ * with the slashes. Repeated, because `settings.encodeUrl` puts `http://` before a
+ * scheme it does not recognise. Reading too much here is harmless: it is kept.
+ */
+const BEFORE_HOST = /^(?:(?:[a-z][a-z0-9+.-]*|\{\{[^{}]*\}\})?(?:[:;]?[/\\]{2,}|:[/\\])|^[/\\])*/i;
 
 /**
  * Redact secrets from a URL before it is returned to the caller or embedded in
  * an error message. A query api-key or userinfo
  * (`https://user:pass@host`) substituted from an env file must not cross back
- * over the MCP boundary. Userinfo is always stripped; the values of known
+ * over the MCP boundary. Userinfo is stripped; the values of known
  * secret-bearing query parameters are masked. When there is nothing sensitive
  * the input is returned byte-for-byte (so ordinary reported URLs are unchanged),
- * and so is a value that is only a `{{placeholder}}`, which names a variable
- * instead of repeating one.
+ * and a `{{placeholder}}` stays, which names a variable instead of repeating one.
  *
- * A URL that does not parse is masked as text. Those are the ones a refusal
- * reports: a variable left without a value, or a password with a `/` in it, is
- * what makes the parser give up, with the other secrets already filled in.
+ * Works on the text and never on a parsed URL. The URLs a refusal reports are the
+ * ones the parser gives up on: a variable left without a value, or a password with
+ * a `/` in it, with the other secrets already filled in.
+ *
+ * One case cannot be told apart: in `https://u:12/x@host` the parser, and so the
+ * request, sees the host `u` and the port 12. Such a URL is shown as it is.
  *
  * `extraSecretNames` are additional parameter names to mask, matched
  * case-insensitively like the built-in set. An api-key auth block names its own
@@ -44,61 +54,59 @@ const WITH_SCHEME = /^\s*[a-z][a-z0-9+.-]*:\/\//i;
  * without passing it here the credential the request actually sent is the one
  * secret the redactor cannot see.
  */
-export function redactUrl(raw: string, extraSecretNames?: readonly string[]): string {
-  const extra = new Set((extraSecretNames ?? []).map(n => n.toLowerCase()));
-  const isSecret = (name: string, value: string): boolean => {
-    const lower = name.toLowerCase();
-    return (SECRET_QUERY_PARAMS.has(lower) || extra.has(lower)) && !PLACEHOLDER.test(value);
-  };
-
-  let u = parseUrl(raw);
-  let assumed = '';
-  // Without a scheme, `user:password@host` parses as a scheme named `user`.
-  if (!u?.host && !WITH_SCHEME.test(raw)) {
-    assumed = 'none://';
-    u = parseUrl(assumed + raw);
-  }
-  if (!u?.host) return redactText(raw, isSecret);
-
-  const secretNames = [...u.searchParams].filter(([n, v]) => isSecret(n, v)).map(([n]) => n);
-  if (!u.username && !u.password && secretNames.length === 0) {
-    return raw;
-  }
-  u.username = '';
-  u.password = '';
-  for (const name of secretNames) {
-    u.searchParams.set(name, 'REDACTED');
-  }
-  return u.toString().slice(assumed.length);
+export function redactUrl(raw: string, extraSecretNames: readonly string[] = []): string {
+  // The URL parser skips these, so they must not hide a scheme or a name here.
+  // eslint-disable-next-line no-control-regex
+  const text = raw.replace(/^[\0-\x20]+|[\t\r\n]/g, '');
+  const secretNames = new Set([...SECRET_QUERY_PARAMS, ...extraSecretNames.map(n => n.toLowerCase())]);
+  const masked = maskParameters(maskUserinfo(text), secretNames);
+  return masked === text ? raw : masked;
 }
 
-function parseUrl(text: string): URL | undefined {
-  try {
-    return new URL(text);
-  } catch {
-    return undefined;
+function maskUserinfo(text: string): string {
+  const before = BEFORE_HOST.exec(text)![0];
+  const rest = text.slice(before.length);
+  // Only the schemes of the web read a backslash as a slash.
+  const authority = rest.split(/^(?:http|ws)s?:/i.test(before) ? /[/\\?#]/ : /[/?#]/, 1)[0]!;
+
+  const inAuthority = endOfLastAt(authority);
+  if (inAuthority > 0) {
+    const userinfo = authority.slice(0, inAuthority).replace(/(?:@|%40)$/i, '');
+    return PLACEHOLDER_USERINFO.test(userinfo) ? text : before + rest.slice(inAuthority);
   }
+  // `u:se/cret@host`: the password ended the authority early, and what is left of
+  // it stands where a port would. The mark says that something is missing.
+  const later = endOfLastAt(rest);
+  return later === 0 || endsInPort(authority) ? text : `${before}REDACTED@${rest.slice(later)}`;
 }
 
-/**
- * Mask a URL the parser refuses.
- *
- * Everything up to the last `@` goes, because a password can hold the `/`, `?` or
- * `#` that would end the authority. It stays when what comes before is a host with
- * no port, or with a port still waiting for its variable: then the `@` belongs to
- * the path, and the text shows which variable has no value.
- */
-function redactText(raw: string, isSecret: (name: string, value: string) => boolean): string {
-  const scheme = WITH_SCHEME.exec(raw)?.[0] ?? '';
-  let rest = raw.slice(scheme.length);
-  const authority = rest.split(/[/?#]/, 1)[0]!;
-  if (!/^[^:@]*(:\{\{[^{}]*\}\})?$/.test(authority)) {
-    rest = rest.slice(rest.lastIndexOf('@') + 1);
-  }
-  return scheme + rest.replace(/([?&])([^=&#]*)=([^&#]*)/g, (pair, mark: string, name: string, value: string) => {
-    const [decoded] = [...new URLSearchParams(`${name}=`).keys()];
-    return isSecret(decoded ?? '', value) ? `${mark}${name}=REDACTED` : pair;
-  });
+/** The index after the last `@`, or 0. `settings.encodeUrl` can have encoded it. */
+function endOfLastAt(text: string): number {
+  const encoded = text.lastIndexOf('%40');
+  return Math.max(text.lastIndexOf('@') + 1, encoded === -1 ? 0 : encoded + 3);
+}
+
+/** Whether an authority is a host alone, or one with a port or a variable for it. */
+function endsInPort(authority: string): boolean {
+  const [, port = ''] = authority.replace(/^\[[^\]]*\]/, '').split(/(?::|%3A)(.*)/is);
+  if (port.includes('{{')) return /^(?:\d|\{\{[^{}]*\}\})+$/.test(port);
+  return /^\d*$/.test(port) && Number(port) <= 65535;
+}
+
+function maskParameters(text: string, secretNames: ReadonlySet<string>): string {
+  const mask = (part: string): string => part.replace(
+    /([?&#])([^=?&#]*)=([^&#]*)/g,
+    (pair, mark: string, name: string, value: string) => {
+      const [decoded = ''] = new URLSearchParams(`${name}=`).keys();
+      const secret = secretNames.has(decoded.toLowerCase()) && !PLACEHOLDER.test(value);
+      return secret ? `${mark}${name}=REDACTED` : pair;
+    },
+  );
+  const hash = text.indexOf('#');
+  if (hash === -1) return mask(text);
+  const shown = mask(text.slice(0, hash));
+  // A `#` right after a secret can be part of it.
+  return shown + (shown.endsWith('=REDACTED') ? '#REDACTED' : mask(text.slice(hash)));
 }
 
 /**
