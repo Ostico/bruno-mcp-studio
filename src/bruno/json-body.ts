@@ -47,8 +47,16 @@ export function firstJsonSyntaxError(
   options: { disallowComments: boolean },
 ): ParseError | undefined {
   const errors: ParseError[] = [];
-  parseJsonc(text, errors, { ...options, allowTrailingComma: false });
+  try {
+    parseJsonc(text, errors, { ...options, allowTrailingComma: false });
+  } catch {
+    // Nested too deep for a recursive parser. What it found until then still counts.
+  }
   return errors[0];
+}
+
+function describe(error: ParseError | undefined): string | undefined {
+  return error && `${printParseErrorCode(error.error)} at offset ${error.offset}`;
 }
 
 /**
@@ -65,7 +73,28 @@ export function firstJsonSyntaxError(
  */
 export function describeJsonSyntaxError(text: string): string | undefined {
   if (text.trim() === '') return undefined;
-  const first = firstJsonSyntaxError(text, { disallowComments: false });
-  if (first === undefined) return undefined;
-  return `${printParseErrorCode(first.error)} at offset ${first.offset}`;
+  const error = describe(firstJsonSyntaxError(text, { disallowComments: false }));
+  // No error can also mean nested too deep to read. `JSON.parse` has no such limit,
+  // but it refuses a comment, which is not an error here.
+  return error ?? (isJson(stripJsonComments(text)) ? undefined : 'syntax error');
+}
+
+function isJson(text: string): boolean {
+  try {
+    JSON.parse(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Why `JSON.parse` refused a text, without quoting it.
+ *
+ * Its own message repeats the characters around the fault, and in a text with its
+ * variables filled in those can be a credential.
+ */
+export function describeJsonParseFailure(text: string): string {
+  // Nothing to describe when the text is nested too deep, or the two parsers disagree.
+  return describe(firstJsonSyntaxError(text, { disallowComments: true })) ?? 'syntax error';
 }
