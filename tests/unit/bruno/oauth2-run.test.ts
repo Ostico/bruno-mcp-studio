@@ -454,11 +454,11 @@ describe('a run follows the OAuth2 fields of the file', () => {
     expect(authorization('http')).toBe('Bearer ACCESS-TOK');
   });
 
-  it.each([['yes', 1], ['1', 1], ['"{{auto}}"', 1], ['false', 0], ['"false"', 0], ['0', 0], ['""', 0]])(
-    'autoFetchToken: %s in a .yml file written by hand makes %i token requests',
+  it.each([['yes', 1], ['1', 1], ['"{{auto}}"', 1], ['false', 0], ['"false"', 0], ['0', 0], ['0.0', 0], ['""', 0], ['', 0], ['null', 0]])(
+    'autoFetchToken: %s in a .yml file written by hand makes %i token requests, also after an edit of the auth',
     async (written, count) => {
       const root = await collection('yml');
-      await seedText(root, 'yml', [
+      const path = await seedText(root, 'yml', [
         'info:', '  name: Hand', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/items',
         '  auth:', '    type: oauth2', '    flow: client_credentials', '    accessTokenUrl: https://idp.test/token',
         '    credentials:', '      clientId: my-client', '    settings:', `      autoFetchToken: ${written}`, '',
@@ -467,6 +467,12 @@ describe('a run follows the OAuth2 fields of the file', () => {
 
       expect(tokenCalls).toHaveLength(count);
       expect(apiCalls).toHaveLength(1);
+
+      await edit(path, { auth: { type: 'oauth2', config: { scope: 'write' } } });
+      await run(root);
+
+      expect(tokenCalls).toHaveLength(count * 2);
+      expect(apiCalls).toHaveLength(2);
     },
   );
 

@@ -137,7 +137,7 @@ function mapping(value: unknown): Record<string, unknown> {
 /** Whether a switch of a stored block is on. */
 function isOn(name: string, value: unknown): boolean {
   // Bruno fetches the token for any other value a hand-written file has here, `yes` or a placeholder too.
-  return name === 'autoFetchToken' ? !['false', '0', ''].includes(String(value)) : String(value) === 'true';
+  return name === 'autoFetchToken' ? !['false', '0', ''].includes(plainText(String(value))) : String(value) === 'true';
 }
 
 /**
@@ -179,7 +179,8 @@ export function readOAuth2(auth: Record<string, unknown>): OAuth2Fields {
     tokenHeaderPrefix: 'header' in placement ? placement.header ?? '' : undefined,
     tokenQueryKey: 'query' in placement ? placement.query ?? '' : undefined,
     tokenSource: tokenConfig.source,
-    autoFetchToken: settings.autoFetchToken,
+    // Bruno fetches no token when the key is there without a value.
+    autoFetchToken: settings.autoFetchToken === null ? false : settings.autoFetchToken,
     autoRefreshToken: settings.autoRefreshToken,
   });
   // A `.bru` block is flat. A `.yml` one written by hand can have some of both, and Bruno reads the nested ones.
