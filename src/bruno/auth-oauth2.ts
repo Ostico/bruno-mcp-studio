@@ -193,11 +193,6 @@ export async function resolveOAuth2(
   }
 
   const { autoFetchToken, ...raw } = readOAuth2(effective);
-  if (autoFetchToken === false) {
-    // The file asks for no token request, and a run has no stored token to use instead.
-    // applyAuth reports it.
-    return {};
-  }
   if (!isAutomatableGrant(raw.grantType)) {
     // The unsupported-grant warning belongs with the other auth warnings, which
     // applyAuth already emits; saying it twice would double every report.
@@ -207,27 +202,30 @@ export async function resolveOAuth2(
   const resolve = (value: string | undefined): string | undefined =>
     typeof value === 'string' ? substitute(value, vars) : undefined;
 
-  return fetchAccessToken(
-    {
-      grantType: raw.grantType,
-      accessTokenUrl: resolve(raw.accessTokenUrl),
-      clientId: resolve(raw.clientId),
-      clientSecret: resolve(raw.clientSecret),
-      scope: resolve(raw.scope),
-      username: resolve(raw.username),
-      password: resolve(raw.password),
-      credentialsPlacement: raw.credentialsPlacement,
-      tokenSource: raw.tokenSource,
-      parameters: readTokenParameters(effective).map((parameter) => ({
-        ...parameter,
-        written: parameter.name,
-        name: substitute(parameter.name, vars),
-        value: substitute(parameter.value, vars),
-      })),
-    },
-    fetchFn,
-    cache,
-  );
+  const config: OAuth2Config = {
+    grantType: raw.grantType,
+    accessTokenUrl: resolve(raw.accessTokenUrl),
+    clientId: resolve(raw.clientId),
+    clientSecret: resolve(raw.clientSecret),
+    scope: resolve(raw.scope),
+    username: resolve(raw.username),
+    password: resolve(raw.password),
+    credentialsPlacement: raw.credentialsPlacement,
+    tokenSource: raw.tokenSource,
+    parameters: readTokenParameters(effective).map((parameter) => ({
+      ...parameter,
+      written: parameter.name,
+      name: substitute(parameter.name, vars),
+      value: substitute(parameter.value, vars),
+    })),
+  };
+  if (autoFetchToken === false && config.accessTokenUrl) {
+    // The file asks for no token request, but a token that the group already has is still used.
+    // applyAuth reports it when there is none.
+    const known = await cache.get(cacheKey(config));
+    return known?.token === undefined ? {} : known;
+  }
+  return fetchAccessToken(config, fetchFn, cache);
 }
 
 async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promise<TokenOutcome> {

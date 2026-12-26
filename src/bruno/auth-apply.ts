@@ -305,7 +305,7 @@ export function applyAuth(
       }
       if (token === undefined) {
         if (fields.autoFetchToken === false) {
-          warnings.push('the oauth2 token was not fetched because the auth has autoFetchToken: false; the request was sent without it');
+          warnings.push('the oauth2 token was not fetched because the auth has autoFetchToken: false, and no earlier request of the group fetched it; the request was sent without it');
         }
         // A fetch that failed is already reported by the caller.
         return DONE;

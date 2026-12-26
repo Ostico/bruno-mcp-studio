@@ -223,7 +223,7 @@ function authNotes(
       return [`oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`];
     }
     return autoFetchToken === false
-      ? ['autoFetchToken is false, so a run does not fetch the token and sends the request without it']
+      ? ['autoFetchToken is false, so a run does not fetch the token; it sends the request without one unless an earlier request of the group fetched it']
       : [];
   }
   if (APPLIED_AUTH_MODES.has(mode)) return [];

@@ -134,6 +134,12 @@ function mapping(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? value as Record<string, unknown> : {};
 }
 
+/** Whether a switch of a stored block is on. */
+function isOn(name: string, value: unknown): boolean {
+  // Bruno fetches the token for any other value a hand-written file has here, `yes` or a placeholder too.
+  return name === 'autoFetchToken' ? !['false', '0', ''].includes(String(value)) : String(value) === 'true';
+}
+
 /**
  * The single values of a block as texts. YAML reads an unquoted `12345` as a
  * number and `true` as a switch, and only three of the fields are switches.
@@ -142,7 +148,7 @@ function withTexts(fields: Record<string, unknown>): OAuth2Fields {
   return Object.fromEntries(
     Object.entries(fields)
       .filter(([, value]) => ['string', 'number', 'boolean'].includes(typeof value))
-      .map(([name, value]) => [name, SWITCHES.includes(name as FieldName) ? String(value) === 'true' : String(value)]),
+      .map(([name, value]) => [name, SWITCHES.includes(name as FieldName) ? isOn(name, value) : String(value)]),
   );
 }
 

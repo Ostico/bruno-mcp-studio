@@ -303,6 +303,57 @@ describe('a run follows the OAuth2 fields of the file', () => {
       expect(apiCalls).toHaveLength(2);
     });
 
+    describe('a request with autoFetchToken false', () => {
+      const OFF = { autoFetchToken: false };
+      const pair = async (first: Record<string, unknown>, second: Record<string, unknown>): Promise<any> => {
+        const root = await collection(fmt);
+        await seed(root, fmt, { ...oauth2Item(first), name: 'A', seq: 1 }, 'a');
+        await seed(root, fmt, { ...oauth2Item(second), name: 'B', seq: 2 }, 'b');
+        return run(root);
+      };
+      const sent = () => apiCalls.map((call) => call.headers.get('authorization'));
+
+      it('sends the token an earlier request of its group fetched, without a warning', async () => {
+        const [, second] = results(await pair({}, OFF));
+
+        expect(tokenCalls).toHaveLength(1);
+        expect(sent()).toEqual(['Bearer ACCESS-TOK', 'Bearer ACCESS-TOK']);
+        expect((second.warnings ?? []).join()).not.toContain('autoFetchToken');
+      });
+
+      it('does not keep a later request from fetching the token', async () => {
+        await pair(OFF, {});
+
+        expect(tokenCalls).toHaveLength(1);
+        expect(sent()).toEqual([null, 'Bearer ACCESS-TOK']);
+      });
+
+      it('does not send the token of another client', async () => {
+        const [, second] = results(await pair({}, { ...OFF, clientId: 'other' }));
+
+        expect(sent()).toEqual(['Bearer ACCESS-TOK', null]);
+        expect((second.warnings ?? []).join()).toContain('autoFetchToken');
+      });
+
+      it('is sent without a token when the earlier fetch failed', async () => {
+        tokenAnswer = () => ({ error: 'invalid_client' });
+        const [, second] = results(await pair({}, OFF));
+
+        expect(tokenCalls).toHaveLength(1);
+        expect(sent()).toEqual([null]);
+        expect((second.warnings ?? []).join()).toContain('autoFetchToken');
+      });
+
+      it('is refused when it has no access token URL, as Bruno refuses it', async () => {
+        const root = await collection(fmt);
+        await seed(root, fmt, oauth2Item({ ...OFF, accessTokenUrl: '' }));
+        const result = await run(root);
+
+        expect(apiCalls).toHaveLength(0);
+        expect(said(result)).toContain('no access token URL');
+      });
+    });
+
     it.each(['authorization_code', 'implicit'])('the %s grant sends no token request and the warning names it', async (grantType) => {
       const root = await collection(fmt);
       await seed(root, fmt, oauth2Item({ grantType, authorizationUrl: 'https://idp.test/auth', callbackUrl: 'https://app.test/cb' }));
@@ -402,6 +453,22 @@ describe('a run follows the OAuth2 fields of the file', () => {
     expect(form(tokenCalls[0]).get('client_secret')).toBe('flat-secret');
     expect(authorization('http')).toBe('Bearer ACCESS-TOK');
   });
+
+  it.each([['yes', 1], ['1', 1], ['"{{auto}}"', 1], ['false', 0], ['"false"', 0], ['0', 0], ['""', 0]])(
+    'autoFetchToken: %s in a .yml file written by hand makes %i token requests',
+    async (written, count) => {
+      const root = await collection('yml');
+      await seedText(root, 'yml', [
+        'info:', '  name: Hand', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/items',
+        '  auth:', '    type: oauth2', '    flow: client_credentials', '    accessTokenUrl: https://idp.test/token',
+        '    credentials:', '      clientId: my-client', '    settings:', `      autoFetchToken: ${written}`, '',
+      ].join('\n'));
+      await run(root);
+
+      expect(tokenCalls).toHaveLength(count);
+      expect(apiCalls).toHaveLength(1);
+    },
+  );
 
   describe('a file that names no prefix sends the same header before and after an edit', () => {
     // Bruno's `.bru` reader gives `''` for the missing line, which is the bare token.
