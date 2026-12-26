@@ -61,10 +61,12 @@ describe.each(FORMATS)('.%s', (fmt) => {
     const link = join(path, '..', `Other.${fmt}`);
     await fs.symlink(path, link);
     // A disk that sees case has no file of the other name, so it gets a link of its own.
-    await fs.symlink(path, join(path, '..', `other.${fmt}`)).catch(() => undefined);
+    const other = join(path, '..', `other.${fmt}`);
+    const seesCase = await fs.symlink(path, other).then(() => true, () => false);
     const check = new AuthCheck();
     await check.refusal({ filePath: link }, NONE);
-    expect(await check.refusal({ filePath: join(path, '..', `other.${fmt}`) }, PARTIAL)).toContain('are required');
+    const refusal = await check.refusal({ filePath: other }, PARTIAL);
+    expect(refusal === undefined).toBe(seesCase);
   });
 
   it('a file that an item renames is found through a link', async () => {
@@ -89,6 +91,72 @@ describe.each(FORMATS)('.%s', (fmt) => {
     const check = new AuthCheck();
     await check.refusal({ collectionPath, name: 'First', kind: 'http' }, NONE);
     expect(await check.refusal({ filePath: join(collectionPath, `absent.${fmt}`) }, PARTIAL)).toBeUndefined();
+  });
+
+  describe('an operation that the write refuses changes nothing for the items after it', () => {
+    /** `seeded` with digest auth, and `taken` without auth, in one folder. */
+    async function twoFiles(): Promise<{ root: string; path: string; taken: string }> {
+      const { path } = await twoPaths();
+      const root = join(path, '..');
+      return { root, path, taken: await seed(root, fmt, brunoItem('http', { mode: 'none' }), 'taken') };
+    }
+
+    it('a rename to a name that is taken', async () => {
+      const { path, taken } = await twoFiles();
+      const check = new AuthCheck();
+      expect(await check.refusal({ filePath: path, filename: 'taken' }, NONE)).toBeUndefined();
+      expect(await check.refusal({ filePath: taken }, PARTIAL)).toContain('are required');
+      expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+    });
+
+    it('a rename to the name of a file that an item created', async () => {
+      const { root, path } = await twoFiles();
+      const check = new AuthCheck();
+      await check.refusal({ collectionPath: root, name: 'fresh', kind: 'http' }, NONE);
+      await check.refusal({ filePath: path, filename: 'fresh' }, undefined);
+      expect(await check.refusal({ filePath: join(root, `fresh.${fmt}`) }, PARTIAL)).toContain('are required');
+    });
+
+    it('a rename to a name that no file can have', async () => {
+      const { path } = await twoFiles();
+      const check = new AuthCheck();
+      await check.refusal({ filePath: path, filename: 'a/b' }, NONE);
+      expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+    });
+
+    it('a rename of a file that an item created, to a name that is taken', async () => {
+      const { root, path } = await twoFiles();
+      const check = new AuthCheck();
+      await check.refusal({ collectionPath: root, name: 'fresh', kind: 'http' }, NONE);
+      await check.refusal({ filePath: join(root, `fresh.${fmt}`), filename: 'seeded' }, undefined);
+      expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+    });
+
+    it('a creation of a file that is there', async () => {
+      const { root, path } = await twoFiles();
+      const check = new AuthCheck();
+      expect(await check.refusal({ collectionPath: root, name: 'Seeded', kind: 'http' }, NONE)).toBeUndefined();
+      expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+    });
+  });
+
+  it('a name that a rename left free can be used again', async () => {
+    const { path } = await twoPaths();
+    const root = join(path, '..');
+    const check = new AuthCheck();
+    await check.refusal({ filePath: path, filename: 'moved' }, undefined);
+    await check.refusal({ collectionPath: root, name: 'seeded', kind: 'http' }, NONE);
+    expect(await check.refusal({ filePath: path }, PARTIAL)).toContain('are required');
+    expect(await check.refusal({ filePath: join(root, `moved.${fmt}`) }, PARTIAL)).toBeUndefined();
+    await check.refusal({ filePath: join(root, `moved.${fmt}`), filename: 'again' }, NONE);
+    expect(await check.refusal({ filePath: join(root, `again.${fmt}`) }, PARTIAL)).toContain('are required');
+  });
+
+  it('a rename that changes only the letter case keeps the credential', async () => {
+    const { path } = await twoPaths();
+    const check = new AuthCheck();
+    await check.refusal({ filePath: path, filename: 'SEEDED' }, NONE);
+    expect(await check.refusal({ filePath: join(path, '..', `SEEDED.${fmt}`) }, PARTIAL)).toContain('are required');
   });
 
   it('a new name that no file can have is left to the write', async () => {

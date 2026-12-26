@@ -472,3 +472,14 @@ it('read_request shows one place for an api-key that has both names of it', asyn
   const { auth } = await view(await seedText(await collection('yml'), 'yml', source));
   expect(auth.config).toEqual({ key: 'k', value: 'v', placement: 'header' });
 });
+
+it.each(FORMATS)('a note says that a run refuses an oauth2 request without an access token URL (.%s)', async (fmt) => {
+  const root = await collection(fmt);
+  for (const autoFetchToken of [true, false]) {
+    const auth = oauth2Auth({ ...FULL_OAUTH2.client_credentials, accessTokenUrl: '', autoFetchToken });
+    const path = await seed(root, fmt, brunoItem('http', auth), `off-${autoFetchToken}`);
+    expect((await view(path)).notes).toEqual([
+      'a run refuses to send this request: oauth2 has no access token URL, so no token could be fetched',
+    ]);
+  }
+});

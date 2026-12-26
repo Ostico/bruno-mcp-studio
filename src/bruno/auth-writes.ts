@@ -57,8 +57,10 @@ function mergeFields(type: AuthType, config: AuthConfig, stored?: Record<string,
 
   const merged: Record<string, unknown> = { ...stored, ...asStored(config, stored) };
   // Bruno stores a blank password, so a field the file has blank is no reason to refuse an edit.
-  const blankInFile = (name: string): boolean => stored !== undefined && name in stored && !stored[name];
-  if (required.some((name) => !merged[name] && !blankInFile(name))) {
+  // The number 0 and `false` of a YAML file are texts like any other.
+  const isBlank = (value: unknown): boolean => value === undefined || value === null || value === '';
+  const blankInFile = (name: string): boolean => stored !== undefined && name in stored && isBlank(stored[name]);
+  if (required.some((name) => isBlank(merged[name]) && !blankInFile(name))) {
     throw new BrunoError(
       `${required.join(' and ')} ${required.length > 1 ? 'are' : 'is'} required for ${type} auth; `
         + `it takes: ${fields.join(', ')}`,

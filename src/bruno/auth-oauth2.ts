@@ -58,6 +58,9 @@ const TOKEN_TIMEOUT_MS = 30_000;
 /** Far above any real token answer, which is a few kilobytes. */
 const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
 
+/** Why a token request without an address is refused. */
+export const NO_TOKEN_URL = 'oauth2 has no access token URL, so no token could be fetched';
+
 /** Grants that can complete without a human at a browser. */
 const AUTOMATABLE = new Set(['client_credentials', 'password']);
 
@@ -89,8 +92,10 @@ export function isAutomatableGrant(grantType: string | undefined): boolean {
  * token cache is not somewhere a password should be readable.
  */
 function cacheKey(config: OAuth2Config): string {
+  // `written` is for an error message: two spellings of one name ask for the same token.
+  const parameters = config.parameters?.map(({ name, value, sendIn }) => [name, value, sendIn]);
   const secret = createHash('sha256')
-    .update([config.clientSecret ?? '', config.password ?? '', JSON.stringify(config.parameters)].join('\0'))
+    .update([config.clientSecret ?? '', config.password ?? '', JSON.stringify(parameters)].join('\0'))
     .digest('hex');
 
   return [
@@ -230,7 +235,7 @@ export async function resolveOAuth2(
 
 async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promise<TokenOutcome> {
   if (!config.accessTokenUrl) {
-    return { error: 'oauth2 has no access token URL, so no token could be fetched' };
+    return { error: NO_TOKEN_URL };
   }
 
   const check = await validateUrl(config.accessTokenUrl);

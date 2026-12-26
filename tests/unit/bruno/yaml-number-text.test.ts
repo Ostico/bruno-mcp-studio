@@ -303,3 +303,13 @@ it('an assertion and a variable of the older layout keep a name that is a number
   expect(JSON.stringify(request)).toContain('"name":"5"');
   expect(JSON.stringify(request)).toContain('"name":"6"');
 });
+
+it('a file of YAML 1.1 keeps the value of a number, which its spelling alone does not tell', async () => {
+  const request = parseYamlRequestForEdit([
+    '%YAML 1.1', '---', 'info:', '  name: r', '  type: http', 'http:', '  method: GET', '  url: https://a.test',
+    '  headers:', '    - name: &n 0123', '      value: old', '',
+  ].join('\n'));
+  expect(mergeYamlHeaderList(request.http!.headers, { '83': 'new' })).toHaveLength(1);
+  expect(parseYamlForEdit('%YAML 1.1\n---\na: 0123\n')).toEqual({ a: 83 });
+  expect(withNumbers((parseYamlForEdit('%YAML 1.2\n---\na: 0123\n') as any).a)).toBe('0123');
+});

@@ -13,7 +13,7 @@ import { authAfterWrite, type AuthInFile } from './auth-writes.js';
 import { parseBruRequest } from './bru-parser.js';
 import { detectFormat } from './format-detector.js';
 import { isYamlRequestFile } from './request-extensions.js';
-import { resolveRenameTarget, sanitizeRequestFileName } from './request-filename.js';
+import { ensureRenameTargetFree, resolveRenameTarget, sanitizeRequestFileName } from './request-filename.js';
 import { transportKindOf } from './transport-writes.js';
 import type { CreateRequestInput } from './types.js';
 import { parseYamlRequest } from './yaml-parser.js';
@@ -41,15 +41,22 @@ async function readAuth(filePath: string): Promise<AuthInFile | undefined> {
 
 /**
  * One name for a file however its path is spelled: through a link to a folder, or in
- * other letter case where the disk does not see the difference. A link to a file, and a
- * part that is not there yet, are compared without case. Where the disk does see case,
- * two of them that differ only by it are judged as one.
+ * other letter case where the disk does not see the difference. A part that is not
+ * there yet is compared without case. Where the disk does see case, two of them that
+ * differ only by it are judged as one.
  */
 async function identityOf(filePath: string): Promise<string> {
   const stats = await fs.lstat(filePath).catch(() => undefined);
   // A write replaces a link to a file with a file, so such a link is a file of its own.
-  if (stats?.isSymbolicLink()) return path.join(await realPathOf(path.dirname(filePath)), path.basename(filePath).toLowerCase());
-  return realPathOf(filePath);
+  if (!stats?.isSymbolicLink()) return realPathOf(filePath);
+  const folder = path.dirname(filePath);
+  return path.join(await realPathOf(folder), await nameInFolder(folder, path.basename(filePath)));
+}
+
+/** The name as the folder has it. Only a disk that does not see case finds a file by another spelling. */
+async function nameInFolder(folder: string, name: string): Promise<string> {
+  const names = await fs.readdir(folder);
+  return names.includes(name) ? name : names.find((other) => other.toLowerCase() === name.toLowerCase()) ?? name;
 }
 
 async function realPathOf(filePath: string): Promise<string> {
@@ -63,7 +70,7 @@ async function realPathOf(filePath: string): Promise<string> {
 
 /** Answers for the writes of one batch, asked in the order they are made. */
 export class AuthCheck {
-  /** What the files of this batch hold after the writes asked about so far. */
+  /** What the files of this batch hold after the writes asked about so far. One that a rename moved away holds nothing. */
   private readonly files = new Map<string, AuthInFile | undefined>();
 
   /** Why the write would refuse this auth, or undefined when it would not. */
@@ -72,10 +79,12 @@ export class AuthCheck {
     if (!file) return undefined;
     try {
       const after = { ...file, auth: authAfterWrite(file, auth) };
-      this.files.set(await identityOf(filePath), after);
-      if ('filePath' in target && target.filename) {
-        const renamed = resolveRenameTarget(filePath, target.filename);
-        if (renamed.ok) this.files.set(await identityOf(renamed.target), after);
+      if (!('filePath' in target)) {
+        if (!await this.isThere(filePath)) this.files.set(await identityOf(filePath), after);
+      } else if (target.filename) {
+        await this.rename(filePath, target.filename, after);
+      } else {
+        this.files.set(await identityOf(filePath), after);
       }
       return undefined;
     } catch (error) {
@@ -83,9 +92,31 @@ export class AuthCheck {
     }
   }
 
+  /** A rename that the write refuses leaves both files as they are. */
+  private async rename(filePath: string, filename: string, after: AuthInFile): Promise<void> {
+    const renamed = resolveRenameTarget(filePath, filename);
+    if (!renamed.ok) return;
+    const [from, to] = [await identityOf(filePath), await identityOf(renamed.target)];
+    if (from !== to && await this.isThere(renamed.target)) {
+      // Two names of one file are free for each other. A file that only the batch has is not on the disk to compare.
+      const free = !this.files.has(to) && await ensureRenameTargetFree(filePath, renamed.target).catch(() => undefined);
+      if (!free || !free.ok) return;
+    }
+    this.files.set(from, undefined);
+    this.files.set(to, after);
+  }
+
+  /** Whether the file is there after the writes asked about so far. */
+  private async isThere(filePath: string): Promise<boolean> {
+    const known = await identityOf(filePath);
+    if (this.files.has(known)) return this.files.get(known) !== undefined;
+    return fs.access(filePath).then(() => true, () => false);
+  }
+
   private async existing(given: string): Promise<[string, AuthInFile | undefined]> {
     const filePath = path.resolve(given);
-    return [filePath, this.files.get(await identityOf(filePath)) ?? await readAuth(filePath)];
+    const known = await identityOf(filePath);
+    return [filePath, this.files.has(known) ? this.files.get(known) : await readAuth(filePath)];
   }
 
   private async created(

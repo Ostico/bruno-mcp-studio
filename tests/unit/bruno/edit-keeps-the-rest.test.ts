@@ -524,3 +524,15 @@ it('placement and in that differ are refused', async () => {
   } as any);
   expect(result).toMatchObject({ success: false, error: 'placement and in are two names of one field, and they differ' });
 });
+
+it('an edit cannot blank a credential that is the number 0, and can pass it back', async () => {
+  const root = await collection('yml');
+  const path = await seedText(root, 'yml', [
+    'info:', '  name: Zero', '  type: http', 'http:', '  method: GET', '  url: https://api.test/items',
+    '  auth:', '    type: bearer', '    token: 0', '',
+  ].join('\n'));
+  const update = (token: string) => builder.updateRequest(path, { auth: { type: 'bearer', config: { token } } } as any);
+  expect(await update('')).toMatchObject({ success: false, error: expect.stringContaining('token is required') });
+  expect(await update('0')).toMatchObject({ success: true });
+  expect(await read(path)).toMatch(/token: 0$/m);
+});

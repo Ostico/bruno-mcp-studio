@@ -11,7 +11,7 @@
  */
 
 import { refuseOnTransport, type AuthTransport } from './auth-apply.js';
-import { isAutomatableGrant } from './auth-oauth2.js';
+import { isAutomatableGrant, NO_TOKEN_URL } from './auth-oauth2.js';
 import { viewAuthFields } from './auth-writes.js';
 import { readOAuth2 } from './oauth2-config.js';
 import { transportKindOf } from './transport-writes.js';
@@ -218,10 +218,11 @@ function authNotes(
   const refused = refuseOnTransport({ ...config, type: mode }, transport);
   if (refused?.outcome === 'refused') return [`a run refuses to send this request: ${refused.reason}`];
   if (mode === 'oauth2') {
-    const { grantType: grant, autoFetchToken } = readOAuth2(config ?? {});
+    const { grantType: grant, accessTokenUrl, autoFetchToken } = readOAuth2(config ?? {});
     if (!isAutomatableGrant(grant)) {
       return [`oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`];
     }
+    if (!accessTokenUrl) return [`a run refuses to send this request: ${NO_TOKEN_URL}`];
     return autoFetchToken === false
       ? ['autoFetchToken is false, so a run does not fetch the token; it sends the request without one unless an earlier request of the group fetched it']
       : [];

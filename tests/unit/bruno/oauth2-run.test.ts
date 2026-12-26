@@ -321,6 +321,19 @@ describe('a run follows the OAuth2 fields of the file', () => {
         expect((second.warnings ?? []).join()).not.toContain('autoFetchToken');
       });
 
+      it('sends the token of a request that names the same parameter through a variable', async () => {
+        const named = (name: string) => ({
+          additionalParameters: { token: [{ name, value: 'one', enabled: true, sendIn: 'body' }] },
+        });
+        const root = await collection(fmt);
+        await seed(root, fmt, { ...oauth2Item(named('{{parameter}}')), name: 'A', seq: 1 }, 'a');
+        await seed(root, fmt, { ...oauth2Item({ ...OFF, ...named('audience') }), name: 'B', seq: 2 }, 'b');
+        await run(root, { parameter: 'audience' });
+
+        expect(form(tokenCalls[0]).get('audience')).toBe('one');
+        expect(sent()).toEqual(['Bearer ACCESS-TOK', 'Bearer ACCESS-TOK']);
+      });
+
       it('does not keep a later request from fetching the token', async () => {
         await pair(OFF, {});
 

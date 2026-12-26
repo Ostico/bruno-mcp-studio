@@ -68,10 +68,12 @@ export function parseYamlText(content: string): unknown {
  * must not be shown, compared or sent. `plainText` gives the value of one text.
  *
  * A number that a counted field refers to by its anchor is left alone, and so is
- * what is in a collection with an anchor, which can stand in any place.
+ * what is in a collection with an anchor, which can stand in any place. In a file
+ * of YAML 1.1 no number is marked: `0123` is 83 there, and the writer writes YAML 1.2.
  */
 export function parseYamlForEdit(content: string): unknown {
   const document = parsed(content);
+  if (document.directives?.yaml.version === '1.1') return document.toJS();
   const countedAnchors = new Set<string>();
   visit(document, {
     Alias(_, node, path) {
