@@ -10,7 +10,7 @@ import { tmpdir } from 'os';
 import { join } from 'path';
 import { applyAuth } from '../../../src/bruno/auth-apply';
 import { createRequestBuilder } from '../../../src/bruno/request';
-import { RequestExecutor } from '../../../src/bruno/request-executor';
+import { buildFetchOptions, RequestExecutor } from '../../../src/bruno/request-executor';
 import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
 import type { AuthType } from '../../../src/bruno/types';
 
@@ -179,20 +179,26 @@ describe.each(FORMATS)('a credential written to a .%s file', (format) => {
     ['oauth2', { ...CLIENT, autoFetchToken: 'yes' }, 'autoFetchToken must be true or false'],
     ['oauth2', { ...CLIENT, scope: 5 }, 'scope must be a text'],
     ['digest', { ...DIGEST, password: 5 }, 'password must be a text'],
-    ...[
-      5, [], { tokens: [] }, { token: {} }, { token: [{ name: 'a', value: 'b' }] },
-      { token: [{ name: 'a', value: 5, sendIn: 'body' }] }, { token: [{ value: 'b', sendIn: 'body' }] },
-      { token: [{ name: 'a', value: 'b', sendIn: 'cookie' }] },
-      // Bruno has no place for these, so they would be lost.
-      { token: [{ name: 'a', value: 'b', sendIn: 'body', enabled: 'false' }] }, { token: [{ name: 'a', value: 'b', sendIn: 'body', disabled: true }] },
-      { token: [{ name: '', value: 'b', sendIn: 'body' }] }, { authorization: [{ name: 'a', value: 'b', sendIn: 'headers' }] },
-    ].map((additionalParameters) => ['oauth2', { ...CLIENT, additionalParameters },
-      'additionalParameters of grant client_credentials takes the lists token, refresh, each of { name, value, sendIn, enabled }, '
-        + 'with sendIn one of: headers, queryparams, body'] as const),
+    ...([
+      [5, 'must hold lists, any of: token, refresh'], [[], 'must hold lists'], [null, 'must hold lists'],
+      [{ tokens: [] }, 'there is no list `tokens`; it takes: token, refresh'],
+      [{ authorization: [{ name: 'a', value: 'b', sendIn: 'headers' }] }, 'there is no list `authorization`'],
+      [{ token: {} }, 'token must be a list'],
+      [{ token: [{ name: 'a', value: 'b' }] }, 'token[0] needs sendIn, one of: headers, queryparams, body'],
+      [{ token: [{ name: 'a', value: 'b', sendIn: 'cookie' }] }, 'token[0] needs sendIn'],
+      [{ token: [{ name: 'a', value: 5, sendIn: 'body' }] }, 'token[0] needs a value'],
+      [{ refresh: [{ name: 'a', value: 'b', sendIn: 'body' }, { value: 'b', sendIn: 'body' }] }, 'refresh[1] needs a name'],
+      [{ token: [{ name: '', value: 'b', sendIn: 'body' }] }, 'token[0] needs a name'],
+      [{ token: [null] }, 'token[0] needs a name'],
+      [{ token: [{ name: 'a', value: 'b', sendIn: 'body', enabled: 'false' }] }, 'token[0] takes true or false for enabled'],
+      // Bruno has no place for this one, so it would be lost.
+      [{ token: [{ name: 'a', value: 'b', sendIn: 'body', disabled: true }] }, 'token[0] has no field `disabled`'],
+    ] as const).map(([additionalParameters, error]) => ['oauth2', { ...CLIENT, additionalParameters },
+      `additionalParameters of oauth2 auth with grant client_credentials: ${error}`] as const),
     ['oauth2', { ...IMPLICIT, additionalParameters: { token: [{ name: 'a', value: 'b', sendIn: 'body' }] } },
-      'additionalParameters of grant implicit takes the lists authorization, each'],
+      'there is no list `token`; it takes: authorization'],
     ['oauth2', { ...CODE, additionalParameters: { authorization: [{ name: 'a', value: 'b', sendIn: 'body' }] } },
-      'an authorization request has no body'],
+      'authorization[0] needs sendIn, one of: headers, queryparams'],
     ['oauth2', { ...CLIENT, tokenPlacement: 'body' }, 'tokenPlacement must be one of: header, url'],
     ['oauth2', { ...CLIENT, credentialsPlacement: 'header' }, 'credentialsPlacement must be one of: body, basic_auth_header'],
     ['oauth2', { ...CLIENT, tokenSource: 'x' }, 'tokenSource must be one of: access_token, id_token'],
@@ -597,4 +603,9 @@ it.each(['~a', 'a\tb'])('a parameter named %j is refused for a .bru file, which 
   const config = { ...CLIENT, additionalParameters: { token: [{ name, value: 'v', sendIn: 'body' }] } } as never;
   expect((await create('bru', 'oauth2', config)).error).toContain('a .bru file cannot hold');
   expect((await create('yml', 'oauth2', config)).success).toBe(true);
+});
+
+it('a request whose credential fits is not marked as refused', async () => {
+  const request = parseYamlRequest('info:\n  name: r\n  type: http\nhttp:\n  method: GET\n  url: https://a.test\n');
+  expect(await buildFetchOptions(request, new Map(), '/nowhere')).not.toHaveProperty('refused');
 });

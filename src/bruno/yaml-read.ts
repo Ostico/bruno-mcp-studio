@@ -1,7 +1,9 @@
 /**
  * Reading a YAML file without changing the values in it.
  */
-import { parseDocument, visit, isPair, isScalar, isSeq, type Node, type Document, type Pair } from 'yaml';
+import { randomUUID } from 'node:crypto';
+
+import { parseDocument, visit, isCollection, isPair, isScalar, type Node, type Document, type Pair } from 'yaml';
 
 /** The fields Bruno counts with. Their value is a number however it is written. */
 const COUNTED = [
@@ -14,14 +16,26 @@ function nameOf(pair: Pair): unknown {
   return isScalar(pair.key) ? pair.key.value : undefined;
 }
 
-/** Whether a value is the `name` of a list entry, which an edit looks entries up by. */
-function isEntryName(path: Ancestors): boolean {
-  const pair = path[path.length - 1];
-  return isPair(pair) && nameOf(pair) === 'name' && isSeq(path[path.length - 3]);
+/** Whether a value at this place is one of the fields Bruno counts with. */
+function isCounted(path: Ancestors): boolean {
+  return COUNTED.includes(path.filter(isPair).map(nameOf).join('.'));
 }
 
-/** Stands in front of a number kept as the file spells it. No request holds this text. */
-const SPELLED = '\uE000number\uE001';
+/** Whether a value in a collection with an anchor is a counted field where that collection is used. */
+function canBeCounted(path: Ancestors): boolean {
+  const pair = path.filter(isPair).at(-1);
+  if (!pair) return false;
+  const field = nameOf(pair);
+  return COUNTED.some((counted) => counted.endsWith(`.${field}`))
+    && path.some((part) => isCollection(part) && part.anchor !== undefined);
+}
+
+/**
+ * Stands in front of a number kept as the file spells it. Random, so that no file
+ * has it as a text, and short, because an error message quotes only the start of a
+ * value.
+ */
+const SPELLED = `\uE000${randomUUID().slice(0, 8)}\uE001`;
 
 const JSON_NUMBER = /^-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?$/;
 
@@ -49,22 +63,29 @@ export function parseYamlText(content: string): unknown {
  * An edit rewrites the whole file, and a number that JavaScript spells another
  * way (`0123`, `1.10`, a whole number above 2^53) would be changed on disk by an
  * edit of something else. Such a number is a marked text here, and `withNumbers`
- * turns the mark back into the number as it was spelled.
+ * turns the mark back into the number as it was spelled. The types do not show
+ * the mark: a value from here is only for the YAML writer or for `toJsonText`, and
+ * must not be shown, compared or sent. `plainText` gives the value of one text.
  *
- * What has an anchor is left alone: the field that refers to it may count, or be
- * sent as JSON.
+ * A number that a counted field refers to by its anchor is left alone, and so is
+ * what is in a collection with an anchor, which can stand in any place.
  */
 export function parseYamlForEdit(content: string): unknown {
   const document = parsed(content);
+  const countedAnchors = new Set<string>();
+  visit(document, {
+    Alias(_, node, path) {
+      if (isCounted(path) || canBeCounted(path)) countedAnchors.add(node.source);
+    },
+  });
   visit(document, {
     Collection(_, node) {
       return node.anchor === undefined ? undefined : visit.SKIP;
     },
     Scalar(_, node, path) {
-      if (typeof node.value !== 'number' || node.anchor !== undefined) return;
+      if (typeof node.value !== 'number' || (node.anchor !== undefined && countedAnchors.has(node.anchor))) return;
       if (node.source === undefined || String(node.value) === node.source) return;
-      if (COUNTED.includes(path.filter(isPair).map(nameOf).join('.'))) return;
-      if (isEntryName(path)) return;
+      if (isCounted(path)) return;
       node.value = SPELLED + node.source;
     },
   });
@@ -91,6 +112,11 @@ export function toJsonText(value: object, indent?: number): string {
       return /^-?[1-9]\d*$/.test(number) ? `"${number}":` : `${JSON.stringify(String(parseYamlText(source)))}:`;
     },
   );
+}
+
+/** A text from `parseYamlForEdit` as a reader of the file has it: a marked number is its value, as a text. */
+export function plainText(text: string): string {
+  return text.startsWith(SPELLED) ? String(parseYamlText(text.slice(SPELLED.length))) : text;
 }
 
 /** A text with every number that `parseYamlForEdit` marked as the file spelled it. */

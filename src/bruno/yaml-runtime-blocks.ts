@@ -136,9 +136,14 @@ export function variablesToYaml(vars: YamlVar[]): Record<string, unknown>[] {
   }));
 }
 
+/** Whether an entry has a name. YAML reads an unquoted `123` as a number, and an entry left out here is lost by an edit. */
+export function isNamed(entry: Record<string, unknown>): boolean {
+  return typeof entry.name === 'string' || typeof entry.name === 'number';
+}
+
 export function variablesFromYaml(raw: unknown): YamlVar[] {
   return asRecordArray(raw)
-    .filter((v) => typeof v.name === 'string')
+    .filter(isNamed)
     .map((v) => {
       const { value, dataType } = readVariableValue(v.value);
       const entry: YamlVar = { name: String(v.name), value };
@@ -182,7 +187,7 @@ export function postResponseVarsFromYaml(raw: unknown): YamlVar[] {
       const selector = (a.selector ?? {}) as Record<string, unknown>;
       const variable = (a.variable ?? {}) as Record<string, unknown>;
       const entry: YamlVar = {
-        name: typeof variable.name === 'string' ? variable.name : '',
+        name: isNamed(variable) ? String(variable.name) : '',
         value: typeof selector.expression === 'string' ? selector.expression : '',
       };
       if (a.disabled === true) entry.disabled = true;

@@ -73,6 +73,8 @@ export async function buildFetchOptions(
   authQueryNames?: string[];
   /** Set when the request has to be signed as it is sent. */
   aws?: AwsCredentials;
+  /** Why the request must not be sent: its credential cannot go on it. */
+  refused?: string;
 }> {
   // Surface any {{var}} that substitution could not resolve so an
   // unsubstituted placeholder can no longer reach the wire silently. The
@@ -204,9 +206,6 @@ export async function buildFetchOptions(
     rootChain?.auth,
     oauth2Token,
   );
-  // `refused` is unreachable from here: nothing refuses on the http transport,
-  // which is this call's default. The non-HTTP transports name themselves when
-  // they call applyAuth, and it is their business to fail the request by name.
   if (queryAuth.outcome === 'query') {
     url = appendQueryCredential(url, queryAuth.key, queryAuth.value);
     // Registered so the redactor can mask this value on the way back out. The
@@ -380,5 +379,6 @@ export async function buildFetchOptions(
     ...(authHeaderNames.length > 0 ? { authHeaderNames } : {}),
     ...(authQueryNames.length > 0 ? { authQueryNames } : {}),
     ...(queryAuth.outcome === 'sign' ? { aws: queryAuth.credentials } : {}),
+    ...(queryAuth.outcome === 'refused' ? { refused: queryAuth.reason } : {}),
   };
 }

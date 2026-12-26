@@ -23,7 +23,7 @@ import {
 } from '../bruno/types.js';
 import { validateToolPath, resolveRequestFile } from './tool-path.js';
 import { topologicalSort } from './topological-sort.js';
-import { authRefusal } from '../bruno/auth-check.js';
+import { AuthCheck } from '../bruno/auth-check.js';
 import { sanitizeRequestFileName } from '../bruno/request-filename.js';
 import {
   inlineScriptsSchema,
@@ -196,10 +196,11 @@ const filenameField = z.string()
 
 const kindField = z.enum(['http', 'websocket', 'grpc'])
   .describe('Transport. Defaults to "http". "websocket" and "grpc" take no method and no '
-    + 'body; their payloads are websocket.messages and grpc.messages. Only valid when creating.');
+    + 'body; payloads are websocket.messages and grpc.messages. Create only: '
+    + 'it cannot change later.');
 
 const methodField = z.enum(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'])
-  .describe('Required for kind "http", refused for the others. '
+  .describe('Required for "http", refused for the others. '
     + 'gRPC names its RPC method in grpc.method.');
 
 const urlField = z.string().min(1, 'URL is required')
@@ -211,7 +212,8 @@ const authField = z.object({
   type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'])
     .describe('inherit: folder/collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region. '
       + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope, additionalParameters.'),
-  config: z.record(z.unknown())
+  // zod drops this one key from a record without a word, so it is refused as a key.
+  config: z.record(z.string().refine((key) => key !== '__proto__', 'not a field of any auth type'), z.unknown())
 });
 
 const queryField = z.record(z.union([z.string(), z.number(), z.boolean()]));
@@ -575,16 +577,12 @@ function orderBatch(resolved: ResolvedItem[]): { order: ResolvedItem[] } | { err
 
 /** The first item whose auth the write would refuse, in words, or undefined. */
 async function findRefusedAuth(order: ResolvedItem[], collectionPath: string): Promise<string | undefined> {
-  const edited = new Set<string>();
+  const check = new AuthCheck();
   for (const { index, label, target, args } of order) {
-    if (target.mode === 'edit') {
-      // An earlier item may change the credential this one starts from.
-      const file = path.resolve(target.filePath);
-      if (edited.has(file)) continue;
-      edited.add(file);
-    }
-    const refusal = await authRefusal(
-      target.mode === 'edit' ? { filePath: target.filePath } : { collectionPath, kind: modelKind(args.kind) },
+    const refusal = await check.refusal(
+      target.mode === 'edit'
+        ? { filePath: target.filePath, filename: args.filename }
+        : { collectionPath, name: target.name, folder: args.folder, kind: modelKind(args.kind) },
       args.auth,
     );
     if (refusal !== undefined) return `Item ${index + 1} (${label}): ${refusal}. Nothing was written.`;

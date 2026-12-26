@@ -42,6 +42,26 @@
       }
     ]
   },
+  "overrides": [
+    {
+      "files": ["src/**/*.ts"],
+      "excludedFiles": ["src/bruno/yaml-read.ts"],
+      "rules": {
+        "no-restricted-imports": [
+          "error",
+          {
+            "paths": [
+              {
+                "name": "yaml",
+                "importNames": ["parse", "parseDocument", "parseAllDocuments"],
+                "message": "Read with parseYamlText from yaml-read.ts: the library prints the source line of a warning, which can hold a credential."
+              }
+            ]
+          }
+        ]
+      }
+    }
+  ],
   "ignorePatterns": [
     "dist/",
     "coverage/",

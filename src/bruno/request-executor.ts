@@ -266,7 +266,8 @@ async function executeSingleRequest(
   // Merge env + request vars with runtime vars (runtime takes precedence)
   const effectiveVars = currentVariables(surroundings);
 
-  // The result for a request whose intended oauth2 credential could not be obtained.
+  // The result for a request whose intended oauth2 credential could not be obtained,
+  // or is one that a header cannot hold.
   //
   // This used to be a warning on a request that went out anyway, which is a quiet
   // identity substitution: the file says "as this principal", the wire says "as
@@ -294,7 +295,7 @@ async function executeSingleRequest(
     duration_ms: 0,
     tests: [],
     error: `${oauthError}. The request was not sent: it authored an oauth2 credential that `
-      + 'could not be obtained, and sending it unauthenticated would exercise an identity the '
+      + 'could not be used, and sending it unauthenticated would exercise an identity the '
       + 'file never asked for — against an endpoint that permits anonymous access it would '
       + 'pass, proving only that anonymous access works. Set the auth type to "none" if the '
       + 'unauthenticated case is what you meant to test.',
@@ -502,6 +503,8 @@ async function executeSingleRequest(
   }
 
   if (flow.skip) return skippedByScript(method, shownUrl, authWarnings);
+  // After the script, which can set the variable that a prefix comes from.
+  if (sent.refused) return { ...oauth2Refused(sent.refused, method, shownUrl), warnings: authWarnings };
 
   // SSRF protection: validate URL before making the request
   const urlCheck = await validateUrl(url);

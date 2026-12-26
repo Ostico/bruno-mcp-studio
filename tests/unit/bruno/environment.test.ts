@@ -43,6 +43,7 @@ jest.mock('../../../src/bruno/bru-parser.js', () => ({
 
 jest.mock('../../../src/bruno/yaml-read', () => ({
   parseYamlText: jest.fn(),
+  plainText: (text: string) => text,
 }));
 
 const fs = require('fs').promises;

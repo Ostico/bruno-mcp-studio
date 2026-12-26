@@ -32,7 +32,7 @@ import { normalizeTags } from './meta-tags.js';
 import { readTimeoutSetting } from './timeout-setting.js';
 import { applyExtraKeys, BRU_META_KEYS, collectExtraKeys } from './extra-keys.js';
 import { toFormUrlEncodedEntries } from './request-inputs.js';
-import { assertFitsBru } from './auth-writes.js';
+import { assertFitsBru } from './bru-auth-text.js';
 
 // The `.bru` environment dialect is a separate module, re-exported here because
 // every caller reaches it through this one.
@@ -697,6 +697,8 @@ export function readOAuth2AdditionalParams(
     const bucket = result[group] ?? [];
     for (const entry of entries) {
       bucket.push({
+        // Bruno can store a description or an annotation with a parameter.
+        ...entry,
         name: String(entry.name),
         value: entry.value === undefined || entry.value === null ? '' : String(entry.value),
         enabled: entry.enabled !== false,
@@ -1038,16 +1040,6 @@ export function generateBruRequest(bruFile: BruFile): string {
     json.vars = vars;
   }
 
-  // The writer wants these grouped under auth.oauth2, which is where the parser
-  // put them — but only if an auth block is actually being emitted.
-  const additionalParameters = bruFile.auth?.oauth2?.additionalParameters;
-  if (additionalParameters && json.auth && typeof json.auth === 'object') {
-    const auth = json.auth as { oauth2?: Record<string, unknown> };
-    if (auth.oauth2) {
-      auth.oauth2.additionalParameters = additionalParameters;
-    }
-  }
-
   // Top-level keys the model does not name, restricted at parse time to the ones
   // this writer can actually emit. Written last and through applyExtraKeys so a
   // stale carried value cannot overwrite a field set above.
@@ -1066,16 +1058,17 @@ export function generateBruRequest(bruFile: BruFile): string {
 /**
  * The text of a `.bru` file.
  *
- * Bruno's writer has no form for a credential with a line break in it and would
- * leave a file nobody can parse. It also wants the extra oauth2 parameters in
- * another place than Bruno's reader returns them, and drops them otherwise.
+ * Bruno's writer has no form for most credentials with a line break in them, and
+ * would leave a file nobody can parse. It also wants the extra oauth2 parameters
+ * in another place than Bruno's reader returns them, and drops them otherwise.
  */
 function writeBru(json: BruLangJson): string {
   const auth = json.auth as { oauth2?: Record<string, unknown> } | undefined;
-  assertFitsBru(auth ?? {});
   const additionalParameters = readOAuth2AdditionalParams(json as Record<string, unknown>);
   if (auth?.oauth2 && additionalParameters) auth.oauth2.additionalParameters = additionalParameters;
-  return jsonToBruV2(json);
+  const text = jsonToBruV2(json);
+  assertFitsBru(auth ?? {}, text);
+  return text;
 }
 
 /**

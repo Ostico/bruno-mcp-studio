@@ -296,3 +296,17 @@ describe('http dispositions are unchanged', () => {
     });
   });
 });
+
+describe('an api-key block with both names of its place', () => {
+  const place = (placement: string, legacy: string): string =>
+    apply({ type: 'apikey', key: 'k', value: 'v', placement, in: legacy } as YamlAuth, 'http').disposition.outcome;
+
+  it('is sent where placement says, which is the name Bruno reads', () => {
+    expect(place('header', 'query')).toBe('done');
+    expect(place('query', 'header')).toBe('query');
+  });
+
+  it('is sent where the other name says when placement is blank', () => {
+    expect(place('', 'query')).toBe('query');
+  });
+});

@@ -10,8 +10,9 @@ import { createEnvironmentManager } from '../../../src/bruno/environment';
 import { loadEnvironment } from '../../../src/bruno/env-loader';
 import { createRequestBuilder } from '../../../src/bruno/request';
 import { injectYamlScript, removeYamlScript } from '../../../src/bruno/yaml-generator';
-import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
-import { parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from '../../../src/bruno/yaml-read';
+import { mergeYamlHeaderList } from '../../../src/bruno/request-inputs';
+import { parseYamlRequest, parseYamlRequestForEdit } from '../../../src/bruno/yaml-parser';
+import { parseYamlForEdit, parseYamlText, plainText, toJsonText, withNumbers } from '../../../src/bruno/yaml-read';
 
 const LONG = '12345678901234567890';
 const request = (auth: string): string => `info:
@@ -160,8 +161,9 @@ describe('parseYamlForEdit', () => {
     expect(JSON.parse(toJsonText(data))).toEqual({ '1.1': 1, 2: { 123: 'z' } });
   });
 
-  it('leaves the name of a list entry, which an edit looks entries up by', () => {
-    expect(read('- name: 01\n  value: 01\n')).toEqual([{ name: 1, value: '01' }]);
+  it('gives the value of a marked name to who looks entries up by it', () => {
+    const [entry] = parseYamlForEdit('- name: 01\n') as [{ name: string }];
+    expect([entry.name, 'x'].map(plainText)).toEqual(['1', 'x']);
   });
 });
 
@@ -221,4 +223,83 @@ it('sends the numbers of a JSON body written as a mapping as numbers', () => {
   const body = '  body:\n    type: json\n    data:\n      price: 1.10\n      qty: 1.0\nsettings:';
   const parsed = parseYamlRequest(request(BASIC).replace('settings:', body));
   expect(JSON.parse(parsed.http!.body!.data as string)).toEqual({ price: 1.1, qty: 1 });
+});
+
+describe('an entry of a list whose name is an unquoted number', () => {
+  const ENV = 'name: dev\nvariables:\n  - name: 1.10\n    value: old\n    description: keep\n  - name: other\n    value: x\n';
+  const env = async (): Promise<[string, string]> => {
+    const root = await fs.mkdtemp(join(tmpdir(), 'entry-name-'));
+    await fs.writeFile(join(root, 'opencollection.yml'), 'opencollection: 1.0.0\ninfo:\n  name: c\n');
+    await fs.mkdir(join(root, 'environments'));
+    const path = join(root, 'environments', 'dev.yml');
+    await fs.writeFile(path, ENV);
+    return [root, path];
+  };
+
+  it.each<[string, (root: string) => Promise<{ success: boolean }>]>([
+    ['set', (root) => createEnvironmentManager().setEnvironmentVariable(root, 'dev', '1.1', 'new')],
+    ['merge', (root) => createEnvironmentManager().mergeEnvironment(root, 'dev', { '1.1': 'new' })],
+  ])('is found by its value and keeps its spelling (%s)', async (_label, change) => {
+    const [root, path] = await env();
+    expect(await change(root)).toMatchObject({ success: true });
+    expect(await fs.readFile(path, 'utf-8')).toBe(ENV.replace('old', 'new'));
+  });
+
+  it('is removed by its value', async () => {
+    const [root, path] = await env();
+    await createEnvironmentManager().removeEnvironmentVariable(root, 'dev', '1.1');
+    expect(await fs.readFile(path, 'utf-8')).toBe('name: dev\nvariables:\n  - name: other\n    value: x\n');
+  });
+
+  it('is listed by its value when the environment is already there', async () => {
+    const [root] = await env();
+    const result = await createEnvironmentManager().createEnvironment({ collectionPath: root, name: 'dev', variables: { '1.1': 'a' } });
+    expect(result.conflict).toMatchObject({ alreadyPresent: ['1.1'], wouldBeLost: ['other'] });
+    expect(result.error).toContain('1.1, other');
+    expect(result.error).not.toMatch(/[\uE000\uE001]/);
+  });
+
+  it('is the header that an edit of that header changes', () => {
+    const { headers } = parseYamlRequestForEdit('info:\n  name: r\n  type: http\nhttp:\n  method: GET\n  url: https://a.test\n  headers:\n    - name: 1.10\n      value: old\n').http!;
+    expect(mergeYamlHeaderList(headers, { '1.1': 'new' })).toHaveLength(1);
+  });
+});
+
+it('a number that a counted field refers to stays a number', async () => {
+  const doc = parseYamlForEdit('runtime:\n  a: &t 1.0e3\n  b: &u 1.10\nsettings:\n  timeout: *t\n') as any;
+  expect(doc.settings.timeout).toBe(1000);
+  expect(withNumbers(doc.runtime.b)).toBe('1.10');
+  const used = parseYamlForEdit('n: &t 05000\ndefs: &d\n  timeout: *t\nsettings: *d\n') as any;
+  expect(used.settings.timeout).toBe(5000);
+  const inside = parseYamlForEdit('a: &t 1.10\nb: &h\n  value: *t\n') as any;
+  expect(withNumbers(inside.b.value)).toBe('1.10');
+  const free = parseYamlForEdit('a: &t 1.10\nb: *t\n') as any;
+  expect([free.a, free.b].map(withNumbers)).toEqual(['1.10', '1.10']);
+});
+
+it('a file that is a list with an alias in it is read', () => {
+  expect(parseYamlForEdit('- &a x\n- *a\n')).toEqual(['x', 'x']);
+});
+
+it('an entry whose name is a number stays through an edit', async () => {
+  const root = await fs.mkdtemp(join(tmpdir(), 'number-name-'));
+  const path = join(root, 'r.yml');
+  await fs.writeFile(path, [
+    'info:', '  name: r', '  type: http', 'http:', '  method: GET', '  url: https://a.test?123=q', '  params:',
+    '    - name: 123', '      value: q', '      type: query', 'runtime:', '  variables:', '    - name: 456', '      value: v',
+    '  actions:', '    - type: set-variable', '      phase: after-response', '      selector:', '        expression: res.body.id',
+    '        method: jsonq', '      variable:', '        name: 789', '        scope: runtime', '',
+  ].join('\n'));
+  expect(await createRequestBuilder().updateRequest(path, { method: 'POST' })).toMatchObject({ success: true });
+  const text = await fs.readFile(path, 'utf-8');
+  for (const name of ['123', '456', '789']) expect(text).toMatch(new RegExp(`name: "?${name}"?$`, 'm'));
+});
+
+it('an assertion and a variable of the older layout keep a name that is a number', () => {
+  const request = parseYamlRequestForEdit([
+    'info:', '  name: r', '  type: http', 'http:', '  method: GET', '  url: https://a.test',
+    'assert:', '  - name: 5', '    value: eq 1', 'vars:', '  preRequest:', '    - name: 6', '      value: v', '',
+  ].join('\n'));
+  expect(JSON.stringify(request)).toContain('"name":"5"');
+  expect(JSON.stringify(request)).toContain('"name":"6"');
 });

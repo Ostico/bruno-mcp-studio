@@ -23,7 +23,7 @@ import { loadEnvironment } from '../../../src/bruno/env-loader';
 import {
   FORMATS, FULL_OAUTH2, SAMPLES, URLS, type Fmt, type Kind,
   brunoAuth, brunoItem, brunoRead, brunoText, cleanUp, collection, oauth2Auth, read, seed, seedText, tree,
-} from './bruno-files';
+} from '../../helpers/bruno-files';
 
 afterAll(cleanUp);
 
@@ -267,15 +267,14 @@ describe('an edit of a script keeps the rest of the file', () => {
       expect((await read(path)).split('\n').map((line) => line.trim())).toContain(`value: ${number}`);
     });
 
-    it('keeps a multi-line credential of a .bru file whole, or refuses', async () => {
+    it('refuses a .bru file with a credential on several lines, and leaves it as it is', async () => {
       const auth = { mode: 'digest', digest: { username: 'ada', password: 'REPLACE' } };
       const source = brunoText('bru', withTests('http', auth)).replace('REPLACE', "'''\n    line one\n    line two\n  '''");
       const path = await seedText(await collection('bru'), 'bru', source);
-      const before = brunoAuth('bru', source);
-      expect(before.config.password).toBe('line one\nline two');
-      await change(path).catch(() => undefined);
+      expect(brunoAuth('bru', source).config.password).toBe('line one\nline two');
 
-      expect(brunoAuth('bru', await read(path))).toEqual(before);
+      await expect(change(path)).rejects.toThrow('has a line break in it, which a .bru file cannot hold');
+      expect(await read(path)).toBe(source);
     });
   });
 });
@@ -366,6 +365,13 @@ describe('a .yml file does not reach the log', () => {
     });
     expect(out).not.toContain('S3CRET');
   });
+
+  it.each(KINDS)('get_collection_stats of a collection with %s in a request prints nothing of it', async (_label, value) => {
+    const root = await collection('yml');
+    const source = brunoText('yml', brunoItem('http', { mode: 'bearer', bearer: { token: 'REPLACE' } })).replace('token: REPLACE', `token: ${value}`);
+    await seedText(root, 'yml', source);
+    expect(await printed(() => tool('get_collection_stats').handler({ collectionPath: root }))).not.toContain('S3CRET');
+  });
 });
 
 describe('calls that work today still work', () => {
@@ -430,3 +436,24 @@ it.each([['wsse', '  username: u\n  password: p\n'], ['ntlm', '  username: u\n  
     expect(String((await view(await seedText(await collection('bru'), 'bru', text))).notes)).toContain('not applied at run time');
   },
 );
+
+it.each(['12345', '0123', '12345678901234567890'])('passing back an unquoted number that read_request shows keeps its spelling (%s)', async (number) => {
+  const items = [
+    brunoItem('http', { mode: 'bearer', bearer: { token: 'REPLACE' } }),
+    brunoItem('http', oauth2Auth({ ...FULL_OAUTH2.client_credentials, clientSecret: 'REPLACE' })),
+  ];
+  for (const item of items) {
+    const path = await seedText(await collection('yml'), 'yml', brunoText('yml', item).replace('REPLACE', number));
+    const { auth } = await view(path);
+    expect(Object.values(auth.config)).toContain(String(Number(number)));
+    await ok('write_request', { filePath: path, auth: { type: auth.mode, config: auth.config } });
+    expect(await read(path)).toMatch(new RegExp(`(token|clientSecret): "?${number}"?$`, 'm'));
+  }
+});
+
+it('read_request shows one place for an api-key that has both names of it', async () => {
+  const source = brunoText('yml', brunoItem('http', { mode: 'apikey', apikey: { key: 'k', value: 'v', placement: 'header' } }))
+    .replace('placement: header', 'placement: header\n    in: query');
+  const { auth } = await view(await seedText(await collection('yml'), 'yml', source));
+  expect(auth.config).toEqual({ key: 'k', value: 'v', placement: 'header' });
+});

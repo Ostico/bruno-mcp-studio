@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import { join } from 'path';
 import { homedir } from 'os';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import { WorkspaceCollection, WorkspaceYml } from './types.js';
 
 function defaultWorkspacePath(): string {
@@ -48,7 +48,7 @@ export class WorkspaceResolver {
   }
 
   parseWorkspaceYaml(content: string): WorkspaceCollection[] {
-    const data = parseYaml(content) as WorkspaceYml | null;
+    const data = parseYamlText(content) as WorkspaceYml | null;
     if (!data || !Array.isArray(data.collections)) {
       return [];
     }

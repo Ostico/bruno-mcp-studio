@@ -32,7 +32,8 @@ const QUERY_PLACEMENTS = new Set(['query', 'queryparams']);
 
 /** True when an api-key auth block asks for the credential in the query string. */
 function isQueryPlacement(auth: Exclude<YamlAuth, 'inherit'>): boolean {
-  const placement = auth.in ?? auth.placement;
+  // Bruno reads `placement`. It is blank or absent where only `in` says the place.
+  const placement = auth.placement || auth.in;
   return typeof placement === 'string' && QUERY_PLACEMENTS.has(placement.toLowerCase());
 }
 
@@ -60,10 +61,15 @@ export type AuthDisposition =
   | { outcome: 'query'; key: string; value: string }
   /** The request must be signed with these when it is sent. HTTP only. */
   | { outcome: 'sign'; credentials: AwsCredentials }
-  /** This mode cannot be honoured on this transport. The request must not be sent. */
+  /** The credential cannot be sent on this transport. The request must not go out without it. */
   | { outcome: 'refused'; reason: string };
 
 const DONE: AuthDisposition = { outcome: 'done' };
+
+/** What Node and fetch accept in a header: Latin-1 without control characters, a tab allowed. */
+const HEADER_TEXT = /^[\t\x20-\x7e\x80-\xff]*$/;
+/** What gRPC accepts in a metadata text. */
+const METADATA_TEXT = /^[\x20-\x7e]*$/;
 
 /**
  * Modes that place an ordinary request header, and so work on every transport.
@@ -159,6 +165,10 @@ export function refuseOnTransport(
  * no auth — are pushed to `warnings` and produce no header, so a run never
  * silently sends an unauthenticated request while claiming the auth was
  * configured.
+ *
+ * An oauth2 token that no header can hold comes back as `{outcome: 'refused'}` on
+ * every transport: the file names an identity, and the request must not go out
+ * as nobody.
  *
  * On a non-HTTP transport the same principle needs a stronger outcome, because
  * some of those "no header, plus a warning" cases are HTTP-shaped: digest is
@@ -304,15 +314,15 @@ export function applyAuth(
           'the token of the oauth2 auth was sent in the Authorization header: the file puts it in the URL, which a run does not do yet',
         );
       }
-      // No header can hold a line break or a letter outside ASCII. The client would refuse
-      // the whole request, with an error that quotes the token.
-      const unsendable = [['tokenHeaderPrefix', prefix], ['token', token]]
-        .find(([, text]) => !/^[\t\x20-\x7e]*$/.test(text));
+      // The client would refuse such a request with an error that quotes the token.
+      const sendable = transport === 'grpc' ? METADATA_TEXT : HEADER_TEXT;
+      const unsendable = [['tokenHeaderPrefix', prefix], ['token', token]].find(([, text]) => !sendable.test(text));
       if (unsendable) {
-        warnings.push(
-          `the ${unsendable[0]} of the oauth2 auth has a character that a header cannot hold; no credential was sent`,
-        );
-        return DONE;
+        return {
+          outcome: 'refused',
+          reason: `the ${unsendable[0]} of the oauth2 auth has a character that `
+            + `${transport === 'grpc' ? 'grpc metadata' : 'a header'} cannot hold`,
+        };
       }
       // An empty prefix is a choice: some servers want the bare token.
       headers.Authorization = `${prefix} ${token}`.trim();

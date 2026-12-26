@@ -10,7 +10,7 @@ import { promises as fs } from 'fs';
 import { dirname, join } from 'path';
 import { tmpdir } from 'os';
 import { parse as parseYaml } from 'yaml';
-import { createRequestBuilder } from '../../../src/bruno/request';
+import { createRequestBuilder } from '../../src/bruno/request';
 
 const filestore = require('@usebruno/filestore');
 

@@ -41,7 +41,8 @@ export interface OAuth2Config {
   credentialsPlacement?: string;
   /** Which token of the answer to use: `access_token` unless the file says `id_token`. */
   tokenSource?: string;
-  parameters?: TokenParameter[];
+  /** `written` is the name as the file has it, with its placeholders. */
+  parameters?: (TokenParameter & { written?: string })[];
 }
 
 export interface TokenOutcome {
@@ -122,7 +123,7 @@ export function createTokenCache(): TokenCache {
   return new Map();
 }
 
-function parametersIn(part: TokenParameter['sendIn'], config: OAuth2Config): TokenParameter[] {
+function parametersIn(part: TokenParameter['sendIn'], config: OAuth2Config): NonNullable<OAuth2Config['parameters']> {
   return (config.parameters ?? []).filter(({ sendIn }) => sendIn === part);
 }
 
@@ -213,7 +214,10 @@ export async function resolveOAuth2(
       credentialsPlacement: raw.credentialsPlacement,
       tokenSource: raw.tokenSource,
       parameters: readTokenParameters(effective).map((parameter) => ({
-        ...parameter, name: substitute(parameter.name, vars), value: substitute(parameter.value, vars),
+        ...parameter,
+        written: parameter.name,
+        name: substitute(parameter.name, vars),
+        value: substitute(parameter.value, vars),
       })),
     },
     fetchFn,
@@ -244,11 +248,12 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     headers.Authorization = `Basic ${Buffer.from(pair).toString('base64')}`;
   }
 
-  for (const { name, value } of parametersIn('header', config)) {
+  for (const { name, value, written = '' } of parametersIn('header', config)) {
     try {
       new Headers([[name, value]]);
     } catch {
-      return { error: `oauth2 token request failed: the additional parameter "${name}" cannot be sent as a header` };
+      // Not the name that was sent: a variable in it can hold a credential.
+      return { error: `oauth2 token request failed: the additional parameter "${written}" cannot be sent as a header` };
     }
     // One name in two spellings would be sent as one header with both values.
     const same = Object.keys(headers).find((known) => known.toLowerCase() === name.toLowerCase());
@@ -314,7 +319,9 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
 
   const source = config.tokenSource === 'id_token' ? 'id_token' : 'access_token';
   const token = (payload as Partial<Record<typeof source, unknown>> | null)?.[source];
-  if (typeof token !== 'string' || token.length === 0) {
+  // A header cannot begin or end with a space or a line break, and an endpoint can add one to its token.
+  const bare = typeof token === 'string' ? token.trim() : '';
+  if (bare === '') {
     // The error field is the provider's own words about what is wrong with the
     // credentials, and is worth more than a status code alone.
     const described = (payload as { error?: unknown } | null)?.error;
@@ -322,5 +329,5 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     return { error: `oauth2 token endpoint returned ${response.status} and no ${source}${detail}` };
   }
 
-  return { token };
+  return { token: bare };
 }

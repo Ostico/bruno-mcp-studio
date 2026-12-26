@@ -18,7 +18,7 @@ import {
   EnvVariable,
   EnvironmentConflict,
 } from './types.js';
-import { parseYamlForEdit, parseYamlText } from './yaml-read.js';
+import { parseYamlForEdit, parseYamlText, plainText } from './yaml-read.js';
 import { detectFormat, type CollectionFormat } from './format-detector.js';
 import { generateYamlEnvironment } from './yaml-generator.js';
 import { parseBruEnvironment, parseBruEnvironmentFile, generateBruEnvironmentFull } from './bru-parser.js';
@@ -77,7 +77,7 @@ function refuseExistingEnvironment(
   requested: EnvVariable[],
 ): FileOperationResult {
   const existing = (existingVars ?? []).map((v) => {
-    const entry: { name: string; secret?: boolean; disabled?: boolean } = { name: v.name };
+    const entry: { name: string; secret?: boolean; disabled?: boolean } = { name: plainText(v.name) };
     if (v.secret === true) entry.secret = true;
     if (v.disabled === true) entry.disabled = true;
     return entry;
@@ -133,7 +133,11 @@ function describeExistingVars(
  * in its own store, never in the file — so it reads back with an empty value
  * and `secret: true`.
  */
-function parseYamlEnvironmentFile(content: string, environmentName: string, read = parseYamlText): EnvFile {
+export function parseYamlEnvironmentFile(
+  content: string,
+  environmentName: string,
+  read = parseYamlText,
+): EnvFile & { variables: EnvVariable[] } {
   const parsed = (read(content) ?? {}) as Record<string, unknown>;
 
   const variables: EnvVariable[] = [];
@@ -152,7 +156,7 @@ function parseYamlEnvironmentFile(content: string, environmentName: string, read
     }
   }
 
-  const envFile: EnvFile = { name: environmentName, variables };
+  const envFile: EnvFile & { variables: EnvVariable[] } = { name: environmentName, variables };
   const fileExtra = collectUnmodelledKeys(parsed, YAML_ENV_FILE_KEYS);
   if (fileExtra) envFile.extra = fileExtra;
   return envFile;
@@ -479,7 +483,7 @@ export class EnvironmentManager {
     try {
       const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const byName = new Map<string, EnvVariable>();
-      for (const v of envFile.variables ?? []) byName.set(v.name, v);
+      for (const v of envFile.variables ?? []) byName.set(plainText(v.name), v);
 
       for (const [key, value] of Object.entries(overrides)) {
         // Overlay the new value onto the existing variable rather than
@@ -487,7 +491,7 @@ export class EnvironmentManager {
         // field, which is how an overridden secret variable used to come back
         // as a plaintext one.
         const prev = byName.get(key);
-        byName.set(key, { ...prev, name: key, value });
+        byName.set(key, { ...prev, name: prev?.name ?? key, value });
       }
 
       return await this.writeEnvironmentVariables(
@@ -693,7 +697,7 @@ export class EnvironmentManager {
     try {
       const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const variables = envFile.variables ?? [];
-      const idx = variables.findIndex(v => v.name === key);
+      const idx = variables.findIndex(v => plainText(v.name) === key);
       const prev = idx >= 0 ? variables[idx] : undefined;
 
       // Resolve the disabled flag: explicit `enabled` wins; otherwise preserve
@@ -705,7 +709,7 @@ export class EnvironmentManager {
 
       // Start from the existing variable so fields neither this method nor the
       // model names — a .yml `description`, say — survive the write.
-      const entry: EnvVariable = { ...prev, name: key, value };
+      const entry: EnvVariable = { ...prev, name: prev?.name ?? key, value };
       if (disabled === true) entry.disabled = true; else delete entry.disabled;
       if (isSecret) entry.secret = true; else delete entry.secret;
 
@@ -752,7 +756,7 @@ export class EnvironmentManager {
   ): Promise<FileOperationResult> {
     try {
       const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
-      const filtered = (envFile.variables ?? []).filter(v => v.name !== key);
+      const filtered = (envFile.variables ?? []).filter(v => plainText(v.name) !== key);
 
       return await this.writeEnvironmentVariables(
         collectionPath,

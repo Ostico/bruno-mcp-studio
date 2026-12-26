@@ -42,7 +42,7 @@ import {
   buildGrpcMessages,
   buildYamlWebsocketMessages,
 } from './transport-writes.js';
-import { assertAuthFitsKind, assertFitsBru, buildBruAuthBlock, buildYamlAuthValue } from './auth-writes.js';
+import { assertAuthFitsKind, authAfterWrite, buildBruAuthBlock, buildYamlAuthValue } from './auth-writes.js';
 import { detectFormat } from './format-detector.js';
 import type { CollectionFormat } from './format-detector.js';
 import { createWriter, normalizeScriptType } from './format-factory.js';
@@ -99,7 +99,8 @@ export class RequestBuilder {
       // Detect collection format
       const detection = await detectFormat(input.collectionPath);
       const isYaml = detection.format === 'yaml';
-      if (!isYaml) assertFitsBru(input.auth?.config ?? {});
+      // The writers refuse the same credential, but only after the folder is made.
+      authAfterWrite({ isYaml, kind: input.kind }, input.auth);
       const filePath = this.getRequestFilePath(input, isYaml ? '.yml' : '.bru');
       // After format detection, so a collection that does not exist is reported as
       // that rather than as an unreadable proto root.
@@ -241,6 +242,7 @@ export class RequestBuilder {
 
   private async updateRequestLocked(filePath: string, updates: UpdateRequestInput): Promise<FileOperationResult> {
     try {
+      assertAuthFitsKind(undefined, updates.auth);
       // Settle the rename before writing anything. The write happens first
       // either way, so refusing the filename afterwards would report a failure
       // over edits that are already on disk.
@@ -965,13 +967,6 @@ export class RequestBuilder {
           'VALIDATION_ERROR'
         );
       }
-    }
-
-    assertAuthFitsKind(input.kind, input.auth);
-    // Validate auth configuration if provided
-    if (input.auth && !['none', 'inherit'].includes(input.auth.type)) {
-      // The writers refuse the same credential, but only after the folder is made.
-      buildYamlAuthValue(input.auth.type, input.auth.config);
     }
   }
 

@@ -6,7 +6,7 @@ import {
   FORMATS, FULL_OAUTH2, SAMPLES, TOKEN_URL, type Fmt, type Kind,
   brunoAuth, brunoItem, brunoRead, brunoText, bruAuthBlocks, builder, cleanUp, collection,
   create, createInput, edit, oauth2Auth, read, seed, seedText, tree, withoutUids, ymlAuthNode,
-} from './bruno-files';
+} from '../../helpers/bruno-files';
 
 afterAll(cleanUp);
 

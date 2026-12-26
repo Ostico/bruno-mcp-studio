@@ -11,7 +11,7 @@ import { TestRunner } from '../../../src/bruno/test-runner';
 import {
   FORMATS, type Fmt, type Kind,
   brunoItem, brunoRoot, brunoText, cleanUp, collection, create, edit, oauth2Auth, read, seed, seedText,
-} from './bruno-files';
+} from '../../helpers/bruno-files';
 
 // No `addresses`: with them the executor pins a connection and uses undici's own
 // `fetch`, which the fake below does not replace.
@@ -352,14 +352,16 @@ describe('a run follows the OAuth2 fields of the file', () => {
     });
   });
 
-  it('a token that a header cannot hold is not sent, and the warning does not show it', async () => {
+  it('a request whose token a header cannot hold is not sent, and the error does not show the token', async () => {
     const root = await collection('yml');
     await seed(root, 'yml', oauth2Item({ tokenSource: 'access_token' }));
-    tokenAnswer = () => ({ access_token: 'ACCESS-T\u00f6K' });
+    tokenAnswer = () => ({ access_token: 'ACCESS-T\u0142K' });
     const result = await run(root);
 
-    expect(apiCalls[0]!.headers.has('authorization')).toBe(false);
-    expect(said(result)).toContain('the token of the oauth2 auth has a character that a header cannot hold');
+    expect(apiCalls).toHaveLength(0);
+    expect(results(result)[0]).toMatchObject({
+      status: 0, error: expect.stringContaining('the token of the oauth2 auth has a character that a header cannot hold'),
+    });
     expect(JSON.stringify(result)).not.toContain('ACCESS-T');
   });
 

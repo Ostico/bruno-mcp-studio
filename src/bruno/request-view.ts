@@ -12,7 +12,8 @@
 
 import { refuseOnTransport, type AuthTransport } from './auth-apply.js';
 import { isAutomatableGrant } from './auth-oauth2.js';
-import { readOAuth2, viewOAuth2 } from './oauth2-config.js';
+import { viewAuthFields } from './auth-writes.js';
+import { readOAuth2 } from './oauth2-config.js';
 import { transportKindOf } from './transport-writes.js';
 import type {
   BruFile,
@@ -217,10 +218,13 @@ function authNotes(
   const refused = refuseOnTransport({ ...config, type: mode }, transport);
   if (refused?.outcome === 'refused') return [`a run refuses to send this request: ${refused.reason}`];
   if (mode === 'oauth2') {
-    const grant = readOAuth2(config ?? {}).grantType;
-    return isAutomatableGrant(grant) ? [] : [
-      `oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`,
-    ];
+    const { grantType: grant, autoFetchToken } = readOAuth2(config ?? {});
+    if (!isAutomatableGrant(grant)) {
+      return [`oauth2 grant "${grant ?? 'unset'}" is stored in the file but not applied at run time; only client_credentials and password are`];
+    }
+    return autoFetchToken === false
+      ? ['autoFetchToken: false is stored in the file but not followed at run time; a run fetches the token anyway']
+      : [];
   }
   if (APPLIED_AUTH_MODES.has(mode)) return [];
   return [`auth mode "${mode}" is stored in the file but not applied at run time; the request is sent without that credential`];
@@ -306,7 +310,7 @@ function bruAuthConfig(bru: BruFile): Record<string, unknown> | undefined {
     auth.type === 'api-key' ? 'apikey' : auth.type
   ];
   if (!config || typeof config !== 'object') return undefined;
-  return auth.type === 'oauth2' ? viewOAuth2(config as Record<string, unknown>) : (config as Record<string, unknown>);
+  return viewAuthFields(auth.type, config as Record<string, unknown>);
 }
 
 /** A form-urlencoded pair, in the view's own vocabulary. */
@@ -457,7 +461,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
   let config: Record<string, unknown> | undefined;
   if (auth && typeof auth !== 'string') {
     const { type: _type, ...rest } = auth;
-    if (Object.keys(rest).length > 0) config = mode === 'oauth2' ? viewOAuth2(rest) : rest;
+    if (Object.keys(rest).length > 0) config = viewAuthFields(mode!, rest);
   }
 
   return compact({
@@ -510,7 +514,7 @@ function fromYaml(yaml: YamlRequest, filePath: string): RequestView {
     },
     settings: yaml.settings as Record<string, unknown> | undefined,
     docs: yaml.docs,
-    notes: authNotes(mode, config, yaml.grpc ? 'grpc' : yaml.websocket ? 'ws' : 'http'),
+    notes: authNotes(mode, config, yaml.http ? 'http' : yaml.grpc ? 'grpc' : 'ws'),
   });
 }
 

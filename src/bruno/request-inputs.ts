@@ -34,6 +34,7 @@ import {
   YamlVar,
   YamlVars,
 } from './types.js';
+import { plainText } from './yaml-read.js';
 
 /** True for body types that serialize as multipart/form-data. */
 export function isMultipartBodyType(type: string): boolean {
@@ -445,7 +446,7 @@ export function mergeYamlHeaderList(
 ): YamlHeader[] {
   const merged: YamlHeader[] = [...(existing ?? [])];
   for (const [name, value] of Object.entries(updates)) {
-    const at = merged.findIndex((header) => header.name === name);
+    const at = merged.findIndex((header) => plainText(header.name) === name);
     if (at >= 0) {
       const { disabled: _wasDisabled, ...rest } = merged[at];
       merged[at] = { ...rest, value };

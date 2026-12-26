@@ -35,6 +35,7 @@ import type {
 } from './transport-requests.js';
 import {
   assertionsFromYaml,
+  isNamed,
   postResponseVarsFromYaml,
   serializeVariableValue,
   variablesFromYaml,
@@ -343,7 +344,7 @@ function parseParams(raw: unknown): YamlParam[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((p): p is Record<string, unknown> => !!p && typeof p === 'object')
-    .filter((p) => typeof p.name === 'string')
+    .filter(isNamed)
     .map((p) => {
       const param: YamlParam = {
         name: String(p.name),
@@ -361,7 +362,7 @@ function parseAssertions(raw: unknown): YamlAssertion[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((a): a is Record<string, unknown> => !!a && typeof a === 'object')
-    .filter((a) => typeof a.name === 'string')
+    .filter(isNamed)
     .map((a) => {
       const assertion: YamlAssertion = {
         name: String(a.name),
@@ -376,7 +377,7 @@ function parseYamlVarList(raw: unknown): YamlVar[] {
   if (!Array.isArray(raw)) return [];
   return raw
     .filter((v): v is Record<string, unknown> => !!v && typeof v === 'object')
-    .filter((v) => typeof v.name === 'string')
+    .filter(isNamed)
     .map((v) => {
       const entry: YamlVar = {
         name: String(v.name),

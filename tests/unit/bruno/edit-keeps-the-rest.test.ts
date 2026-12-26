@@ -6,8 +6,8 @@ import { parseDocument, isScalar, visit } from 'yaml';
 import { parseYamlRequest } from '../../../src/bruno/yaml-parser';
 import {
   FORMATS, FULL_OAUTH2, type Fmt, type Kind,
-  brunoAuth, brunoItem, brunoRead, brunoText, builder, cleanUp, collection, edit, oauth2Auth, read, seed, seedText, withoutUids,
-} from './bruno-files';
+  brunoAuth, brunoItem, brunoRead, brunoText, builder, cleanUp, collection, edit, oauth2Auth, read, seed, seedText, withoutUids, ymlAuthNode,
+} from '../../helpers/bruno-files';
 
 afterAll(cleanUp);
 
@@ -262,7 +262,7 @@ describe('body none removes the body from the file', () => {
 
 describe('a credential on several lines that a .bru file already holds', () => {
   // Bruno's reader takes a `'''` block here. Its writer has no form for it and
-  // writes a file that nothing can open, so an edit may refuse but not cut it.
+  // writes a file that nothing can open, so an edit is refused.
   const block = "'''\n    line one\n    line two\n  '''";
 
   it.each<[string, any]>([
@@ -270,15 +270,16 @@ describe('a credential on several lines that a .bru file already holds', () => {
     ['bearer token', { mode: 'bearer', bearer: { token: 'REPLACE' } }],
     ['basic password', { mode: 'basic', basic: { username: 'ada', password: 'REPLACE' } }],
     ['digest password', { mode: 'digest', digest: { username: 'ada', password: 'REPLACE' } }],
-  ])('an unrelated edit keeps a %s whole, or is refused', async (_label, auth) => {
+  ])('an unrelated edit of a %s is refused, and the file stays', async (_label, auth) => {
     const source = brunoText('bru', brunoItem('http', auth)).replace('REPLACE', () => block);
     const before = brunoAuth('bru', source);
     expect(JSON.stringify(before)).toContain('line one\\nline two');
     const path = await seedText(await collection('bru'), 'bru', source);
     const result = await builder.updateRequest(path, { url: 'https://other.test/y' } as any);
 
-    if (!result.success) expect(await read(path)).toBe(source);
-    expect(brunoAuth('bru', await read(path))).toEqual(before);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining('has a line break in it, which a .bru file cannot hold') });
+    expect(result.error).not.toContain('line one');
+    expect(await read(path)).toBe(source);
   });
 });
 
@@ -375,3 +376,151 @@ it.each([['between', '[1, 3]', '1,3'], ['eq', '[a]', 'a'], ['contains', '[1.10]'
     expect(after).toMatch(new RegExp(`value: "?${text.replace('.', '\\.')}"?\n`));
   },
 );
+
+it.each([' pw', 'pw ', "'''pw'''", "'''pw"])('a password that a .bru file would change is refused, and stored in a .yml file (%j)', async (password) => {
+  const auth = { type: 'digest', config: { username: 'ada', password } };
+  for (const fmt of ['bru', 'yml'] as const) {
+    const root = await collection(fmt);
+    const result = await builder.createRequest({ collectionPath: root, name: 'made', method: 'GET', url: 'https://api.test', auth } as any);
+    expect(result.success).toBe(fmt === 'yml');
+    if (result.success) expect(brunoAuth(fmt, await read(result.path!)).config.password).toBe(password);
+    else expect(result.error).toMatch(/^password starts .* which a \.bru file cannot hold$/);
+  }
+});
+
+it.each<[string, any, any]>([
+  ['a text with \'\'\' inside it', { type: 'bearer', config: { token: "a'''b'''" } }, { token: "a'''b'''" }],
+  ['a token with a space after it, which Bruno trims', { type: 'bearer', config: { token: 'abc ' } }, { token: 'abc' }],
+  ['a token that starts with ~', { type: 'bearer', config: { token: '~abc' } }, { token: '~abc' }],
+])('a .bru file takes %s', async (_label, auth, expected) => {
+  const result = await builder.createRequest({
+    collectionPath: await collection('bru'), name: 'made', method: 'GET', url: 'https://api.test', auth,
+  } as any);
+  expect(result).toMatchObject({ success: true });
+  expect(brunoAuth('bru', await read(result.path!)).config).toMatchObject(expected);
+});
+
+it('a .bru file takes an additional parameter whose value starts with ~ or has a tab', async () => {
+  const token = ['~a', 'a\tb'].map((value, index) => ({ name: `p${index}`, value, enabled: true, sendIn: 'body' }));
+  const result = await builder.createRequest({
+    collectionPath: await collection('bru'), name: 'made', method: 'GET', url: 'https://api.test',
+    auth: { type: 'oauth2', config: { ...FULL_OAUTH2.client_credentials, additionalParameters: { token } } },
+  } as any);
+  expect(result).toMatchObject({ success: true });
+  expect(brunoAuth('bru', await read(result.path!)).config.additionalParameters).toEqual({ token });
+});
+
+it.each(['who the token is for', 'two\nlines', "'''quoted"])('an edit of the url keeps the description of an additional parameter in a .bru file (%j)', async (description) => {
+  const token = [{ name: 'audience', value: 'api', enabled: true, sendIn: 'body', description }];
+  const source = brunoText('bru', brunoItem('http', oauth2Auth({ ...FULL_OAUTH2.client_credentials, additionalParameters: { token } })));
+  expect(JSON.stringify(brunoAuth('bru', source))).toContain(JSON.stringify(description).slice(1, -1));
+  const after = await edit(await seedText(await collection('bru'), 'bru', source), { url: 'https://other.test' });
+  expect(brunoAuth('bru', after)).toEqual(brunoAuth('bru', source));
+});
+
+it('an edit of the scope keeps a token in the url whose key is empty', async () => {
+  const { tokenHeaderPrefix: _prefix, ...fields } = FULL_OAUTH2.client_credentials! as any;
+  const stored = brunoText('yml', brunoItem('http', oauth2Auth({ ...fields, tokenPlacement: 'url', tokenQueryKey: null })));
+  expect(stored).toContain('query: null');
+  const after = await edit(await seedText(await collection('yml'), 'yml', stored), { auth: { type: 'oauth2', config: { scope: 'more' } } });
+  expect(brunoAuth('yml', after).config).toMatchObject({ scope: 'more', tokenPlacement: 'url' });
+});
+
+it('a stored choice that a caller could not make can be passed back', async () => {
+  const stored = brunoText('yml', brunoItem('http', oauth2Auth(FULL_OAUTH2.client_credentials))).replace(/source: \w+/, 'source: other_token');
+  const path = await seedText(await collection('yml'), 'yml', stored);
+  expect(brunoAuth('yml', await edit(path, { auth: { type: 'oauth2', config: { tokenSource: 'other_token' } } })).config)
+    .toMatchObject({ tokenSource: 'other_token' });
+});
+
+describe("a stored credential that starts with '''", () => {
+  const stored = (more = {}) => brunoText('bru', brunoItem('http', { mode: 'bearer', bearer: { token: "'''abc" } }, more));
+
+  it('stays through an edit of the url, and can be passed back', async () => {
+    const path = await seedText(await collection('bru'), 'bru', stored());
+    await edit(path, { url: 'https://other.test' });
+    const after = await edit(path, { auth: { type: 'bearer', config: { token: "'''abc" } } });
+    expect(brunoAuth('bru', after).config).toEqual({ token: "'''abc" });
+  });
+
+  it("stops an edit that puts another ''' after it, which Bruno could not read", async () => {
+    const path = await seedText(await collection('bru'), 'bru', stored());
+    const result = await builder.updateRequest(path, { body: { type: 'json', content: '{"a":"\'\'\'"}' } } as any);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("token starts with '''") });
+    expect(await read(path)).toBe(stored());
+  });
+
+  it.each([
+    ["'''", 'line one\nline two'],
+    ["'''abc", "x'''abc"],
+  ])('is judged by what follows it, not by a header before it (%j)', async (token, header) => {
+    const text = brunoText('bru', brunoItem('http', { mode: 'bearer', bearer: { token } }, {
+      headers: [{ name: 'X-Before', value: header, enabled: true }],
+    }));
+    const after = await edit(await seedText(await collection('bru'), 'bru', text), { url: 'https://other.test' });
+    expect(brunoAuth('bru', after).config).toEqual({ token });
+  });
+
+  it("is not taken for the description of its parameter", async () => {
+    const token = [{ name: 'n', value: "'''abc", sendIn: 'headers', enabled: true, description: "'''abc" }];
+    const text = brunoText('bru', brunoItem('http', oauth2Auth({ ...FULL_OAUTH2.client_credentials, additionalParameters: { token } })));
+    const after = await edit(await seedText(await collection('bru'), 'bru', text), { url: 'https://other.test' });
+    expect(brunoAuth('bru', after).config).toEqual(brunoAuth('bru', text).config);
+  });
+
+  it('can be the value of an additional parameter that is passed back', async () => {
+    const additionalParameters = { token: [{ name: 'n', value: "'''abc", sendIn: 'headers', enabled: true }] };
+    const text = brunoText('bru', brunoItem('http', oauth2Auth({ ...FULL_OAUTH2.client_credentials, additionalParameters })));
+    const path = await seedText(await collection('bru'), 'bru', text);
+    const pass = (value: string): Promise<string> => edit(path, {
+      auth: { type: 'oauth2', config: { additionalParameters: { token: [{ ...additionalParameters.token[0], value }] } } },
+    });
+    expect(withoutUids(brunoAuth('bru', await pass("'''abc")).config.additionalParameters)).toMatchObject(additionalParameters);
+    await expect(pass("'''new")).rejects.toThrow("value starts with '''");
+  });
+});
+
+it.each([
+  ['bearer', 'token: null', { token: 'null' }],
+  ['bearer', 'token: [a, b]', { token: 'a,b' }],
+  ['basic', 'username: ada\n    password: null', { password: 'null' }],
+])('a text that looks like what the file has is written as a text (%s, %s)', async (type, fields, config) => {
+  const source = brunoText('yml', brunoItem('http', { mode: 'bearer', bearer: { token: 'REPLACE' } }))
+    .replace('type: bearer', `type: ${type}`).replace('token: REPLACE', fields);
+  const after = await edit(await seedText(await collection('yml'), 'yml', source), { auth: { type, config } });
+  expect(ymlAuthNode(after)).toMatchObject(config);
+});
+
+it.each(FORMATS)('placement and in may be two words for one place (.%s)', async (fmt) => {
+  const result = await builder.createRequest({
+    collectionPath: await collection(fmt), name: 'made', method: 'GET', url: 'https://api.test',
+    auth: { type: 'api-key', config: { key: 'k', value: 'v', placement: 'query', in: 'queryparams' } },
+  } as any);
+  expect(result).toMatchObject({ success: true });
+  expect(brunoAuth(fmt, await read(result.path!)).config).toMatchObject({ placement: 'queryparams' });
+});
+
+it.each(FORMATS)('a blank placement leaves the place to in (.%s)', async (fmt) => {
+  const result = await builder.createRequest({
+    collectionPath: await collection(fmt), name: 'made', method: 'GET', url: 'https://api.test',
+    auth: { type: 'api-key', config: { key: 'k', value: 'v', placement: '', in: 'query' } },
+  } as any);
+  expect(result).toMatchObject({ success: true });
+  expect(brunoAuth(fmt, await read(result.path!)).config).toMatchObject({ placement: 'queryparams' });
+});
+
+it('an edit of the value keeps an api-key in the query when the file says it with in only', async () => {
+  const source = brunoText('yml', brunoItem('http', { mode: 'apikey', apikey: { key: 'k', value: 'v', placement: 'header' } }))
+    .replace('placement: header', 'placement: ""\n    in: query');
+  const path = await seedText(await collection('yml'), 'yml', source);
+  const after = await edit(path, { auth: { type: 'api-key', config: { value: 'new' } } });
+  expect(brunoAuth('yml', after).config).toEqual({ key: 'k', value: 'new', placement: 'queryparams' });
+});
+
+it('placement and in that differ are refused', async () => {
+  const result = await builder.createRequest({
+    collectionPath: await collection('yml'), name: 'made', method: 'GET', url: 'https://api.test',
+    auth: { type: 'api-key', config: { key: 'k', value: 'v', placement: 'header', in: 'query' } },
+  } as any);
+  expect(result).toMatchObject({ success: false, error: 'placement and in are two names of one field, and they differ' });
+});
