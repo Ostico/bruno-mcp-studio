@@ -175,6 +175,17 @@ describe('a run follows the OAuth2 fields of the file', () => {
 
       expect(authorization(kind)).toBe('Bearer ID-TOK');
     });
+
+    it('asks for no token when the file turns that off, and says so', async () => {
+      const root = await collection(fmt);
+      await seed(root, fmt, oauth2Item({ autoFetchToken: false }, kind));
+      const result = await run(root);
+
+      expect(tokenCalls).toHaveLength(0);
+      expect([apiCalls, dials, grpcCalls].flat()).toHaveLength(1);
+      expect(authorization(kind)).toBeUndefined();
+      expect(said(result)).toContain('autoFetchToken');
+    });
   });
 
   describe.each(FORMATS)('.%s', (fmt) => {

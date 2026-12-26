@@ -304,7 +304,10 @@ export function applyAuth(
         return DONE;
       }
       if (token === undefined) {
-        // The fetch failed; the reason is already a warning from the caller.
+        if (fields.autoFetchToken === false) {
+          warnings.push('the oauth2 token was not fetched because the auth has autoFetchToken: false; the request was sent without it');
+        }
+        // A fetch that failed is already reported by the caller.
         return DONE;
       }
       let prefix = subst(fields.tokenHeaderPrefix ?? 'Bearer').trim();

@@ -40,7 +40,7 @@ describe('what read_request says about oauth2', () => {
     await ok('write_request', { filePath, auth: { type: 'oauth2', config: shown.config } });
   });
 
-  it.each(FORMATS)('a note says that a run fetches the token although autoFetchToken is false (.%s)', async (fmt) => {
+  it.each(FORMATS)('a note says what a run does when autoFetchToken is false (.%s)', async (fmt) => {
     const root = await collection(fmt);
     const notes = async (autoFetchToken: boolean): Promise<string> => {
       const path = await seed(root, fmt, brunoItem('http', oauth2Auth({ ...CC, autoFetchToken })), String(autoFetchToken));

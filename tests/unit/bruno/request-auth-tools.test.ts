@@ -131,6 +131,21 @@ describe('write_request refuses bad auth before it writes anything', () => {
       expect(brunoAuth(fmt, await read(path)).config).toEqual({ username: 'ada', password: 'new' });
     });
 
+    it('a batch does not open a file that is not a request of a collection', async () => {
+      const root = await collection(fmt);
+      const notes = join(root, 'notes.txt');
+      await fs.writeFile(notes, 'private');
+      const opened = jest.spyOn(fs, 'readFile');
+      const result = await call('write_request', { collectionPath: root, requests: [
+        { filePath: notes, auth: { type: 'digest', config: { username: 'ada', password: 'pw' } } },
+      ] });
+      const paths = opened.mock.calls.map(([path]) => String(path));
+      opened.mockRestore();
+
+      expect(textOf(result)).toContain('Invalid file extension');
+      expect(paths).not.toContain(notes);
+    });
+
     it('a batch refuses awsv4 on a gRPC request, new or stored, and writes nothing', async () => {
       const root = await collection(fmt);
       const path = await seed(root, fmt, brunoItem('grpc', { mode: 'none' }));

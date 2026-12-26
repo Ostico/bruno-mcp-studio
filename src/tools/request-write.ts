@@ -579,6 +579,8 @@ function orderBatch(resolved: ResolvedItem[]): { order: ResolvedItem[] } | { err
 async function findRefusedAuth(order: ResolvedItem[], collectionPath: string): Promise<string | undefined> {
   const check = new AuthCheck();
   for (const { index, label, target, args } of order) {
+    // The write refuses such a file by itself, and nothing should read it before that.
+    if (target.mode === 'edit' && !(await resolveRequestFile(target.filePath, 'filePath')).ok) continue;
     const refusal = await check.refusal(
       target.mode === 'edit'
         ? { filePath: target.filePath, filename: args.filename }

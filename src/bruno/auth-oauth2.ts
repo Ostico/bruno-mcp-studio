@@ -192,7 +192,12 @@ export async function resolveOAuth2(
     return {};
   }
 
-  const raw: OAuth2Config = readOAuth2(effective);
+  const { autoFetchToken, ...raw } = readOAuth2(effective);
+  if (autoFetchToken === false) {
+    // The file asks for no token request, and a run has no stored token to use instead.
+    // applyAuth reports it.
+    return {};
+  }
   if (!isAutomatableGrant(raw.grantType)) {
     // The unsupported-grant warning belongs with the other auth warnings, which
     // applyAuth already emits; saying it twice would double every report.
