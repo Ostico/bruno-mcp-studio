@@ -291,6 +291,7 @@ get {
 
 auth:oauth2 {
   grant_type: client_credentials
+  access_token_url: https://idp.example.com/token
   client_id: id
 }
 `);
@@ -615,6 +616,7 @@ http:
   url: https://api.example.com/d
   auth:
     type: oauth2
+    accessTokenUrl: https://idp.example.com/token
 ${line}
 `).notes).toEqual(grant === undefined ? [] : [
       `oauth2 grant "${grant}" is stored in the file but not applied at run time; only client_credentials and password are`,
