@@ -532,3 +532,38 @@ it.each([
   expect(first.error).toContain('was not sent');
   expect(first.warnings).toBeUndefined();
 });
+
+describe('what a pre-request script leaves as it is for auth of another kind', () => {
+  it('a generated credential that it read is the one sent', async () => {
+    await run(await only('bru', 'http', {
+      auth: { mode: 'bearer', bearer: { token: '{{$guid}}' } }, script: 'req.setHeader("X-Read", req.getHeader("Authorization"));',
+    }));
+
+    const read = apiCalls[0]!.headers.get('x-read');
+    expect(read).toMatch(/^Bearer [0-9a-f-]{36}$/);
+    expect(authorizations('http')).toEqual([[read]]);
+  });
+
+  it('an API key header does not follow a redirect to another origin', async () => {
+    apiAnswer = ({ url }) => (url.startsWith('https://other.test/')
+      ? respond(200, '{}')
+      : respond(302, '', { location: 'https://other.test/next' }));
+    await run(await only('bru', 'http', {
+      auth: { mode: 'apikey', apikey: { key: 'X-Key', value: 'k-1', placement: 'header' } }, script: 'req.setHeader("X-Own", "1");',
+    }));
+
+    expect(wire('http').map((headers) => [headers['x-key'], headers['x-own']])).toEqual([[['k-1'], ['1']], [undefined, ['1']]]);
+  });
+});
+
+it('a request without a script that gets no token is refused for that, before its files are read', async () => {
+  tokenAnswer = REFUSED;
+  const [first] = results(await run(await only('bru', 'http', {
+    request: {
+      method: 'POST',
+      body: { mode: 'multipartForm', multipartForm: [{ name: 'f', type: 'file', value: ['missing.bin'], enabled: true }] },
+    },
+  })));
+
+  expect(first.error).toContain('invalid_client');
+});

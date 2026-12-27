@@ -45,10 +45,9 @@ export interface HttpPreRequestResult extends BuiltRequest {
   error?: string;
 }
 
-/** The warnings of a result, each once, left out when there are none. */
-function withWarnings(...warnings: Array<string | undefined>): Pick<BuiltRequest, 'warnings'> {
-  const given = [...new Set(warnings.filter((warning) => warning !== undefined))];
-  return given.length > 0 ? { warnings: given } : {};
+/** The warnings of a result, each once. */
+function eachOnce(...warnings: Array<string | undefined>): string[] {
+  return [...new Set(warnings.filter((warning) => warning !== undefined))];
 }
 
 export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<HttpPreRequestResult> {
@@ -69,7 +68,7 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
       };
     }
     const request = await build(token);
-    return { ...request, prepared, ...withWarnings(...(request.warnings ?? []), warning) };
+    return { ...request, prepared, warnings: eachOnce(...(request.warnings ?? []), warning) };
   }
 
   let request = await build();
@@ -111,12 +110,10 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
   if (mutations.body !== undefined) {
     options.body = typeof mutations.body === 'string' ? mutations.body : JSON.stringify(mutations.body);
   }
-  const refused = oauth.error ?? credential.refused ?? request.refused;
   return {
     ...request,
-    ...withWarnings(...(request.warnings ?? []), ...credential.warnings, oauth.warning),
-    authHeaderNames: [...(request.authHeaderNames ?? []), ...credential.names],
-    ...(refused !== undefined ? { refused } : {}),
+    warnings: eachOnce(...(request.warnings ?? []), ...credential.warnings, oauth.warning),
+    refused: oauth.error ?? credential.refused ?? request.refused,
     prepared,
     url: mutations.url || request.url,
     timeout: mutations.timeout,
@@ -130,19 +127,18 @@ function placeToken(
   { yaml, rootChain }: ScriptSurroundings,
   vars: Map<string, string>,
   token: string | undefined,
-): { headers: Record<string, string>; names: string[]; warnings: string[]; refused?: string } {
+): { headers: Record<string, string>; warnings: string[]; refused?: string } {
   const headers: Record<string, string> = {};
-  const names: string[] = [];
   const warnings: string[] = [];
-  if (token === undefined) return { headers, names, warnings };
+  if (token === undefined) return { headers, warnings };
 
   const unresolved = new Set<string>();
   const outcome = applyAuth(yaml.http?.auth, headers, (template) => {
     for (const name of findUnresolvedPlaceholders(template, vars)) unresolved.add(name);
     return substitute(template, vars);
-  }, warnings, names, rootChain?.auth, token);
+  }, warnings, [], rootChain?.auth, token);
   warnings.push(...[...unresolved].map((name) => `unresolved variable: {{${name}}}`));
-  return { headers, names, warnings, ...(outcome.outcome === 'refused' ? { refused: outcome.reason } : {}) };
+  return { headers, warnings, refused: outcome.outcome === 'refused' ? outcome.reason : undefined };
 }
 
 /** The request as `req` shows it. */
