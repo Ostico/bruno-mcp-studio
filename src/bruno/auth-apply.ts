@@ -320,13 +320,8 @@ export function applyAuth(
         );
         return DONE;
       }
-      if (token === undefined) {
-        if (fields.autoFetchToken === false) {
-          warnings.push('the oauth2 token was not fetched because the auth has autoFetchToken: false, and no earlier request of the group fetched it; the request was sent without it');
-        }
-        // A fetch that failed is already reported by the caller.
-        return DONE;
-      }
+      // Why there is none is for the caller to say.
+      if (token === undefined) return DONE;
       let prefix = subst(fields.tokenHeaderPrefix ?? 'Bearer').trim();
       if (fields.tokenPlacement === 'url') {
         prefix = 'Bearer';

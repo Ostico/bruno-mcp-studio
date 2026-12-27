@@ -625,6 +625,8 @@ No script changes a file. Variables written by `setEnvVar` and `setCollectionVar
 
 On a gRPC request `req.setTimeout` is the call's deadline. `setMethod`, `setMaxRedirects` and, on a WebSocket request, `setTimeout` have nothing to act on there, and the result's `warnings` say so. On both, a generator such as `{{$guid}}` written in the URL or in a header runs again for `req`, so it does not show the value that was sent; set it with `bru.setVar` first if a test needs it.
 
+An OAuth2 token is fetched after the pre-request script, with the variables the script set, so `req` does not show it there. `setHeaders` keeps the token on the request and `deleteHeader("Authorization")` takes it off. An `Authorization` header that the script sets is sent in place of the token, also when no token can be had; in Bruno the token wins.
+
 ### Steering the run
 
 `bru.setNextRequest("Name")` sends the group to the request with that name once this one is finished, forwards or backwards. The last script to call it decides, and `null` ends the group. Polling is the usual reason:
@@ -640,7 +642,7 @@ if (res.getBody().state !== "ready") {
 - A name the group does not have gives a warning on that result, and the run goes on with the next request.
 - More than 10,000 jumps count as an endless loop. The group stops with an `error`, which counts as one failure.
 - A request the run never reached is listed after the others with `skipped: true` and `skipReason: "script"`. It counts in `summary.skipped`, neither as passed nor as failed.
-- `bru.runner.skipRequest()` works in a pre-request script only. An OAuth2 token is fetched before that script runs, so its provider is still called.
+- `bru.runner.skipRequest()` works in a pre-request script only. No OAuth2 token is fetched for a request that is skipped.
 - `bru.runner.stopExecution()` ends its own group, or its own `data` row; the others run.
 - With `bail`, a failure stops the run whatever the scripts asked.
 - The requests of a `parallel` group have no order, so there `setNextRequest` only gives a warning, and `stopExecution` holds back the requests that have not started.

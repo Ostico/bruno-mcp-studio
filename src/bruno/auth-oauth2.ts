@@ -27,7 +27,7 @@ import { validateUrl } from './url-validator.js';
 import { substitute } from './env-loader.js';
 import { effectiveAuth } from './effective-auth.js';
 import { readOAuth2, readTokenParameters, type TokenParameter } from './oauth2-config.js';
-import type { YamlRequest } from './types.js';
+import type { HeaderChanges, YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
 
 /** The oauth2 block as the internal model carries it. */
@@ -49,8 +49,10 @@ export interface OAuth2Config {
 export interface TokenOutcome {
   /** The token to send, when one was obtained. */
   token?: string;
-  /** Why no token was obtained; reported as a request warning. */
+  /** Why no token was obtained. The request is not sent without it. */
   error?: string;
+  /** Why the request is sent without one all the same. */
+  warning?: string;
 }
 
 /** Bruno's file format has no timeout for the token request, so this is fixed. */
@@ -61,6 +63,9 @@ const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
 
 /** Why a token request without an address is refused. */
 export const NO_TOKEN_URL = 'oauth2 has no access token URL, so no token could be fetched';
+
+const NOT_FETCHED = 'the oauth2 token was not fetched because the auth has autoFetchToken: false, and no earlier '
+  + 'request of the group fetched it; the request was sent without it';
 
 /** Grants that can complete without a human at a browser. */
 const AUTOMATABLE = new Set(['client_credentials', 'password']);
@@ -259,11 +264,31 @@ export async function resolveOAuth2(
   };
   if (autoFetchToken === false && config.accessTokenUrl) {
     // The file asks for no token request, but a token that the group already has is still used.
-    // applyAuth reports it when there is none.
     const known = await cache.get(cacheKey(config));
-    return known?.token === undefined ? {} : known;
+    return known?.token === undefined ? { warning: NOT_FETCHED } : known;
   }
   return fetchAccessToken(config, fetchFn, cache);
+}
+
+/**
+ * The token of a request whose pre-request script has run.
+ *
+ * A script can bring its own `Authorization` header, for a provider that needs
+ * something this server cannot do. That header is the one sent, so the request
+ * does not depend on the token and goes out when there is none.
+ */
+export async function tokenAfterScript(
+  yaml: YamlRequest,
+  rootChain: RootChain | undefined,
+  vars: Map<string, string>,
+  cache: TokenCache,
+  changes: HeaderChanges = {},
+): Promise<TokenOutcome> {
+  const outcome = await resolveOAuth2(yaml, rootChain, vars, cache);
+  const ownHeader = Object.keys(changes.headers ?? {}).some((name) => name.toLowerCase() === 'authorization');
+  return outcome.error !== undefined && ownHeader
+    ? { warning: `${outcome.error}; the request was sent with the Authorization header that the pre-request script set` }
+    : outcome;
 }
 
 async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promise<TokenOutcome> {
