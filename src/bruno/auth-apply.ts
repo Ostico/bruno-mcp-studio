@@ -149,6 +149,23 @@ function refuseOnTransport(
 }
 
 /**
+ * The parameter name of a request's api key, for masking it in a URL that is shown.
+ *
+ * For the results of a request that never got as far as `applyAuth`: its URL can
+ * hold the key under that name already, with the variables filled in.
+ */
+export function apiKeyNames(
+  auth: YamlAuth | undefined,
+  subst: (value: string) => string,
+  inheritedAuth?: YamlAuth,
+): string[] {
+  const own = auth === 'inherit' ? inheritedAuth : auth;
+  // `.bru` files are read as `api-key`, and `.yml` files can say either.
+  if (typeof own !== 'object' || !['apikey', 'api-key'].includes(String(own.type))) return [];
+  return typeof own.key === 'string' ? [subst(own.key)] : [];
+}
+
+/**
  * Apply a request's auth to the outgoing headers, and say what is left to do.
  *
  * Header-based schemes (bearer, basic, header api-key) mutate `headers` in

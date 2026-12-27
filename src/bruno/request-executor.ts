@@ -47,7 +47,9 @@ import {
   shadowedCookieWarning,
   type RunCookieJar,
 } from './cookie-jar.js';
+import { apiKeyNames } from './auth-apply.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
+import { checkedFetch, holdsUserinfo } from './checked-fetch.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { buildMetadata, executeGrpcRequest } from './grpc-transport.js';
@@ -311,10 +313,11 @@ async function executeSingleRequest(
     url: string,
     error: string,
     warnings: string[],
+    secretNames?: readonly string[],
   ): RequestExecutionResult => ({
     name: yaml.info.name,
     method,
-    url: redactUrl(url),
+    url: redactUrl(url, secretNames),
     status: 0,
     duration_ms: 0,
     tests: [],
@@ -407,10 +410,11 @@ async function executeSingleRequest(
         label: 'WS',
         target: wsTarget,
       });
+      const keyNames = apiKeyNames(yaml.websocket.auth, (value) => substitute(value, pre.vars), rootChain?.auth);
       if (pre.error) {
-        return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings);
+        return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings, keyNames);
       }
-      if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url), pre.warnings);
+      if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url, keyNames), pre.warnings);
       const outcome = await executeWebsocketRequest({
         request: yaml,
         vars: pre.vars,
@@ -565,7 +569,7 @@ async function executeSingleRequest(
 
   const dispatcherResult = await dispatcherFor(url, urlCheck.addresses);
 
-  const fetchFn = dispatcherResult ? dispatcherResult.fetch : fetch;
+  const fetchFn = checkedFetch(dispatcherResult ? dispatcherResult.fetch : fetch);
   if (dispatcherResult) {
     (fetchOpts as { dispatcher?: unknown }).dispatcher = dispatcherResult.dispatcher;
   }
@@ -647,7 +651,7 @@ async function executeSingleRequest(
 
       // SSRF check on redirect target
       const redirectCheck = await validateUrl(redirectUrl);
-      if (!redirectCheck.valid) {
+      if (!redirectCheck.valid || holdsUserinfo(redirectUrl)) {
         return {
           name,
           method,
@@ -657,7 +661,9 @@ async function executeSingleRequest(
           tests: [],
           error:
             `Redirect to ${redactUrl(redirectUrl, authQueryNames)} blocked: ` +
-            redirectCheck.reason,
+            (redirectCheck.valid
+              ? 'the server put a user name or password in the address, and a request cannot be sent to such a URL'
+              : redirectCheck.reason),
           ...withSendWarnings,
         };
       }
@@ -721,7 +727,7 @@ async function executeSingleRequest(
       // Signed again for the same origin only, and by where the chain began: a
       // host it left and came back through chose this address.
       signing = signing && new URL(redirectUrl).origin === new URL(url).origin;
-      response = await (hop ? hop.fetch : fetch)(
+      response = await checkedFetch(hop ? hop.fetch : fetch)(
         ...(aws && signing ? await signAwsRequest(redirectUrl, currentOpts, aws) : [redirectUrl, currentOpts] as const),
       );
       if (cookieJar) {
