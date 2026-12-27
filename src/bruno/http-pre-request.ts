@@ -66,7 +66,6 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
         options: { method: yaml.http?.method },
         prepared,
         refused: error,
-        ...withWarnings(...(rootChain?.unapplied ?? [])),
       };
     }
     const request = await build(token);
@@ -115,10 +114,7 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
   const refused = oauth.error ?? credential.refused ?? request.refused;
   return {
     ...request,
-    // A refusal keeps only the notes on the collection: the others are about a request that is sent.
-    ...(oauth.error !== undefined
-      ? { warnings: rootChain?.unapplied }
-      : withWarnings(...(request.warnings ?? []), ...credential.warnings, oauth.warning)),
+    ...withWarnings(...(request.warnings ?? []), ...credential.warnings, oauth.warning),
     authHeaderNames: [...(request.authHeaderNames ?? []), ...credential.names],
     ...(refused !== undefined ? { refused } : {}),
     prepared,

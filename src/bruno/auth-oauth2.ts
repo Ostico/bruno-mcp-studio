@@ -291,29 +291,28 @@ export async function tokenAfterScript(
   shown: Record<string, string> = {},
 ): Promise<TokenOutcome & { changes: HeaderChanges }> {
   const { token, error, warning } = await resolveOAuth2(yaml, rootChain, vars, cache);
-  const isCredential = (name: string): boolean => name.toLowerCase() === 'authorization';
-  const given = Object.entries(changes.headers ?? {});
-  const copied = given.some(([name, value]) => isCredential(name)
-    && Object.entries(shown).some(([known, before]) => isCredential(known) && before.trim() === value.trim()));
+  // Another auth type, or no token to be fetched: nothing takes the place of a header.
+  if (token === undefined && error === undefined) return { warning, changes };
 
-  if (copied) {
-    // Without a token there is nothing to replace the header with, and it stays.
-    if (token === undefined) return { error, warning, changes };
+  const isCredential = (name: string): boolean => name.toLowerCase() === 'authorization';
+  const before = Object.entries(shown).filter(([name]) => isCredential(name)).map(([, value]) => value.trim());
+  const given = Object.entries(changes.headers ?? {});
+  const own = given.filter(([name, value]) => !isCredential(name) || !before.includes(value.trim()));
+  const copied = own.length < given.length;
+  // A header that is set again after it was taken off is there, so the token is too.
+  const deletedHeaders = copied ? changes.deletedHeaders?.filter((name) => !isCredential(name)) : changes.deletedHeaders;
+  const kept: HeaderChanges = { ...changes, headers: Object.fromEntries(own), deletedHeaders };
+
+  if (own.some(([name]) => isCredential(name))) {
     return {
-      token,
-      changes: { ...changes, headers: Object.fromEntries(given.filter(([name]) => !isCredential(name))) },
-    };
-  }
-  if (given.some(([name]) => isCredential(name))) {
-    return {
-      warning: error === undefined
-        ? warning
-        : `${error}; the request was sent with the Authorization header that the pre-request script set`,
-      changes,
+      changes: kept,
+      ...(error !== undefined
+        ? { warning: `${error}; the request was sent with the Authorization header that the pre-request script set` }
+        : {}),
     };
   }
   // A script that takes the header off asks for no credential, but not for a failure to pass.
-  return changes.deletedHeaders?.some(isCredential) ? { error, warning, changes } : { token, error, warning, changes };
+  return { error, changes: kept, ...(deletedHeaders?.some(isCredential) ? {} : { token }) };
 }
 
 async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promise<TokenOutcome> {

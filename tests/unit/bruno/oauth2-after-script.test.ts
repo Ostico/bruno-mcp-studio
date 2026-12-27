@@ -456,6 +456,7 @@ describe('an Authorization header that is in the file and that the script only c
   const COPIES: Array<[string, string]> = [
     ['with all the others', 'req.setHeaders({ ...req.getHeaders(), "X-New": "1" });'],
     ['by name, without its spaces', 'req.setHeader("authorization", " " + req.getHeader("Authorization"));'],
+    ['after taking it off', 'const all = req.getHeaders(); req.deleteHeader("Authorization"); req.setHeaders(all);'],
   ];
 
   it.each(WIRES.flatMap(([kind, fmt]) => COPIES.map(([how, script]) => [kind, how, fmt, script] as const)))(
@@ -473,6 +474,17 @@ describe('an Authorization header that is in the file and that the script only c
     expect(wire(kind)).toEqual([]);
     expect(first).toMatchObject({ status: 0, error: expect.stringContaining('invalid_client') });
   });
+
+  it.each([['a token', { access_token: 'ACCESS-TOK' }], ['no token', REFUSED()]])(
+    'gives way to one of the script in another letter case, with %s', async (_, answer) => {
+      tokenAnswer = () => answer;
+      await run(await only('bru', 'http', {
+        headers: { Authorization: 'File value' }, script: 'req.setHeaders({ ...req.getHeaders(), AUTHORIZATION: "Mine" });',
+      }));
+
+      expect(authorizations('http')).toEqual([['Mine']]);
+    },
+  );
 
   it('keeps the credential of another auth type', async () => {
     await run(await only('bru', 'http', { auth: { mode: 'bearer', bearer: { token: 'mine' } }, script: COPIES[0][1] }));
@@ -507,10 +519,14 @@ it('names a variable without a value once, also when a header and the token pref
   expect(first.warnings.filter((warning: string) => warning.includes('{{p}}'))).toHaveLength(1);
 });
 
-it('a refused request has no warning about how its body was sent', async () => {
-  tokenAnswer = REFUSED;
+it.each([
+  ['no token', REFUSED(), 'bru.setVar("other", "1");'],
+  ['a token that no header can hold', { access_token: 'TOK\u20ac' }, 'bru.setVar("other", "1");'],
+  ['such a token and no script', { access_token: 'TOK\u20ac' }, undefined],
+])('a request refused for %s has no warning about how its body was sent', async (_, answer, script) => {
+  tokenAnswer = () => answer;
   const [first] = results(await run(await only('bru', 'http', {
-    script: 'bru.setVar("other", "1");', request: { method: 'POST', body: { mode: 'json', json: '{ no' } },
+    script, request: { method: 'POST', body: { mode: 'json', json: '{ no' } },
   })));
 
   expect(first.error).toContain('was not sent');

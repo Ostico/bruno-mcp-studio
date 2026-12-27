@@ -499,7 +499,10 @@ async function executeSingleRequest(
 
   if (flow.skip) return skippedByScript(method, shownUrl, authWarnings);
   // After the script, which can set the variable that a prefix comes from.
-  if (sent.refused) return oauth2Refused(sent.refused, method, shownUrl, authWarnings);
+  if (sent.refused) {
+    // Only the notes on the collection: the other warnings are about a request that is sent.
+    return oauth2Refused(sent.refused, method, shownUrl, rootChain?.unapplied);
+  }
 
   // SSRF protection: validate URL before making the request
   const urlCheck = await validateUrl(url);
