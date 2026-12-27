@@ -124,9 +124,12 @@ export function plainText(text: string): string {
 /**
  * A value as the one text a reader of the file has for it: a list is `1,3`. A marked
  * number that stands alone keeps its mark, because it is written back as a number.
+ * A list that holds itself through an anchor is empty inside, as `Array.join` has it.
  */
-export function textOf(value: unknown): string {
-  if (Array.isArray(value)) return value.map((item) => plainText(textOf(item))).join(',');
+export function textOf(value: unknown, within: readonly unknown[] = []): string {
+  if (Array.isArray(value)) {
+    return within.includes(value) ? '' : value.map((item) => plainText(textOf(item, [...within, value]))).join(',');
+  }
   try {
     return String(value ?? '');
   } catch {
