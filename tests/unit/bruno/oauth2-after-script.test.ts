@@ -451,3 +451,68 @@ it('the token of a request with a script does not follow a redirect to another h
   expect(apiCalls.map(({ url }) => new URL(url).host)).toEqual(['api.test', 'elsewhere.test']);
   expect(authorizations('http')).toEqual([['Bearer ACCESS-TOK'], undefined]);
 });
+
+describe('an Authorization header that is in the file and that the script only copied', () => {
+  const COPIES: Array<[string, string]> = [
+    ['with all the others', 'req.setHeaders({ ...req.getHeaders(), "X-New": "1" });'],
+    ['by name, without its spaces', 'req.setHeader("authorization", " " + req.getHeader("Authorization"));'],
+  ];
+
+  it.each(WIRES.flatMap(([kind, fmt]) => COPIES.map(([how, script]) => [kind, how, fmt, script] as const)))(
+    'does not replace the token of a %s request (%s)', async (kind, _, fmt, script) => {
+      await run(await only(fmt, kind, { headers: { Authorization: 'File value' }, script }));
+
+      expect(authorizations(kind)).toEqual([['Bearer ACCESS-TOK']]);
+    },
+  );
+
+  it.each(WIRES)('does not let a %s request out when there is no token (.%s)', async (kind, fmt) => {
+    tokenAnswer = REFUSED;
+    const [first] = results(await run(await only(fmt, kind, { headers: { Authorization: 'File value' }, script: COPIES[0][1] })));
+
+    expect(wire(kind)).toEqual([]);
+    expect(first).toMatchObject({ status: 0, error: expect.stringContaining('invalid_client') });
+  });
+
+  it('keeps the credential of another auth type', async () => {
+    await run(await only('bru', 'http', { auth: { mode: 'bearer', bearer: { token: 'mine' } }, script: COPIES[0][1] }));
+
+    expect(authorizations('http')).toEqual([['Bearer mine']]);
+  });
+});
+
+describe('what is said about a token that the script made unnecessary', () => {
+  it.each(WIRES)('a token that no header can hold does not stop a %s request with a header of its own (.%s)', async (kind, fmt) => {
+    tokenAnswer = () => ({ access_token: 'TOK\u20ac' });
+    await run(await only(fmt, kind, { script: 'req.setHeader("Authorization", "Mine");' }));
+
+    expect(authorizations(kind)).toEqual([['Mine']]);
+  });
+
+  it.each(['req.setHeader("Authorization", "Mine");', 'req.deleteHeader("Authorization");'])(
+    'no warning says that it was sent, after %s', async (script) => {
+      const [first] = results(await run(await only('bru', 'http', { script, oauth2: { tokenPlacement: 'url' } })));
+
+      expect(tokenCalls).toHaveLength(1);
+      expect(first.warnings).toBeUndefined();
+    },
+  );
+});
+
+it('names a variable without a value once, also when a header and the token prefix both use it', async () => {
+  const [first] = results(await run(await only('bru', 'http', {
+    script: 'bru.setVar("other", "1");', headers: { 'X-P': '{{p}}' }, oauth2: { tokenHeaderPrefix: '{{p}}' },
+  })));
+
+  expect(first.warnings.filter((warning: string) => warning.includes('{{p}}'))).toHaveLength(1);
+});
+
+it('a refused request has no warning about how its body was sent', async () => {
+  tokenAnswer = REFUSED;
+  const [first] = results(await run(await only('bru', 'http', {
+    script: 'bru.setVar("other", "1");', request: { method: 'POST', body: { mode: 'json', json: '{ no' } },
+  })));
+
+  expect(first.error).toContain('was not sent');
+  expect(first.warnings).toBeUndefined();
+});

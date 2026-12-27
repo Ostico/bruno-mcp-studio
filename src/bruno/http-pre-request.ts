@@ -29,8 +29,10 @@ export interface HttpPreRequestInput extends ScriptSurroundings {
   /** The variables to build the request with. */
   prepared: Map<string, string>;
   collectionRoot?: string;
-  /** Asks for the oauth2 token, given the variables and the header changes of the script. */
-  token: (vars: Map<string, string>, changes?: HeaderChanges) => Promise<TokenOutcome>;
+  /** Asks for the oauth2 token, given the variables, the header changes of the script and the headers it was shown. */
+  token: (
+    vars: Map<string, string>, changes?: HeaderChanges, shown?: Record<string, string>,
+  ) => Promise<TokenOutcome & { changes: HeaderChanges }>;
 }
 
 export interface HttpPreRequestResult extends BuiltRequest {
@@ -43,9 +45,9 @@ export interface HttpPreRequestResult extends BuiltRequest {
   error?: string;
 }
 
-/** The warnings of a result, left out when there are none. */
+/** The warnings of a result, each once, left out when there are none. */
 function withWarnings(...warnings: Array<string | undefined>): Pick<BuiltRequest, 'warnings'> {
-  const given = warnings.filter((warning) => warning !== undefined);
+  const given = [...new Set(warnings.filter((warning) => warning !== undefined))];
   return given.length > 0 ? { warnings: given } : {};
 }
 
@@ -72,9 +74,10 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
   }
 
   let request = await build();
+  const shown = describeHttpRequest(input, request, prepared, resolveTimeout(yaml.settings?.timeout).timeoutMs);
   const result = await scriptRunner.runPreRequestScript(
     preScript,
-    describeHttpRequest(input, request, prepared, resolveTimeout(yaml.settings?.timeout).timeoutMs),
+    shown,
     scriptOptions(input, prepared),
   );
 
@@ -93,7 +96,9 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
 
   const { mutations } = result;
   // A request that will not be sent asks for no token.
-  const oauth = result.error !== undefined || input.flow.skip ? {} : await input.token(prepared, mutations);
+  const oauth = result.error !== undefined || input.flow.skip
+    ? { changes: mutations }
+    : await input.token(prepared, mutations, shown.headers);
   // Put on the request as it is, not with one more build: a `{{$guid}}` in the body
   // would come out different from the one that the script read, and may have signed.
   const credential = placeToken(input, prepared, oauth.token);
@@ -103,14 +108,17 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
   const { options } = request;
   // Upper case, as it goes out under Bruno; fetch leaves a lower-case `patch` as it is.
   if (mutations.method) options.method = mutations.method.toUpperCase();
-  options.headers = transportHeaders(options.headers as Record<string, string>, credential.headers, mutations);
+  options.headers = transportHeaders(options.headers as Record<string, string>, credential.headers, oauth.changes);
   if (mutations.body !== undefined) {
     options.body = typeof mutations.body === 'string' ? mutations.body : JSON.stringify(mutations.body);
   }
   const refused = oauth.error ?? credential.refused ?? request.refused;
   return {
     ...request,
-    ...withWarnings(...(request.warnings ?? []), ...credential.warnings, oauth.warning),
+    // A refusal keeps only the notes on the collection: the others are about a request that is sent.
+    ...(oauth.error !== undefined
+      ? { warnings: rootChain?.unapplied }
+      : withWarnings(...(request.warnings ?? []), ...credential.warnings, oauth.warning)),
     authHeaderNames: [...(request.authHeaderNames ?? []), ...credential.names],
     ...(refused !== undefined ? { refused } : {}),
     prepared,

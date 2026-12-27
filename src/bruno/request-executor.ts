@@ -308,8 +308,8 @@ async function executeSingleRequest(
   // Asked for only when the pre-request script is done, on every kind of request: the
   // script can write the variables that the token request is filled with, and a request
   // that it stops or skips needs no token.
-  const tokenFor = (values: Map<string, string>, changes?: HeaderChanges) =>
-    tokenAfterScript(yaml, rootChain, values, tokenCache, changes);
+  const tokenFor = (values: Map<string, string>, changes?: HeaderChanges, shown?: Record<string, string>) =>
+    tokenAfterScript(yaml, rootChain, values, tokenCache, changes, shown);
 
   // A pre-request script that threw must stop a transport request the same way it
   // stops an HTTP one: nothing is dialled, and the failure is reported as itself
@@ -375,7 +375,7 @@ async function executeSingleRequest(
         return transportScriptFailed('GRPC', pre.request.url, pre.error, grpcWarnings);
       }
       if (flow.skip) return skippedByScript('GRPC', redactUrl(pre.request.url), grpcWarnings);
-      const oauth = await tokenFor(pre.vars, pre.headerChanges);
+      const oauth = await tokenFor(pre.vars, pre.headerChanges, pre.shownHeaders);
       if (oauth.error) return oauth2Refused(oauth.error, 'GRPC', pre.request.url, grpcWarnings);
       const outcome = await executeGrpcRequest({
         request: yaml,
@@ -385,7 +385,7 @@ async function executeSingleRequest(
         timeoutMs,
         oauth2Token: oauth.token,
         urlOverride: pre.urlOverride,
-        metadataChanges: pre.headerChanges,
+        metadataChanges: oauth.changes,
       });
       return verifyTransport({
         ...surroundings,
@@ -414,7 +414,7 @@ async function executeSingleRequest(
         return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings, keyNames);
       }
       if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url, keyNames), pre.warnings);
-      const oauth = await tokenFor(pre.vars, pre.headerChanges);
+      const oauth = await tokenFor(pre.vars, pre.headerChanges, pre.shownHeaders);
       if (oauth.error) return oauth2Refused(oauth.error, 'WS', pre.request.url, pre.warnings);
       const outcome = await executeWebsocketRequest({
         request: yaml,
@@ -423,7 +423,7 @@ async function executeSingleRequest(
         oauth2Token: oauth.token,
         options: websocketOptions,
         urlOverride: pre.urlOverride,
-        headerChanges: pre.headerChanges,
+        headerChanges: oauth.changes,
       });
       return verifyTransport({
         ...surroundings,

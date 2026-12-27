@@ -625,7 +625,7 @@ No script changes a file. Variables written by `setEnvVar` and `setCollectionVar
 
 On a gRPC request `req.setTimeout` is the call's deadline. `setMethod`, `setMaxRedirects` and, on a WebSocket request, `setTimeout` have nothing to act on there, and the result's `warnings` say so. On both, a generator such as `{{$guid}}` written in the URL or in a header runs again for `req`, so it does not show the value that was sent; set it with `bru.setVar` first if a test needs it.
 
-An OAuth2 token is fetched after the pre-request script, with the variables the script set, so `req` does not show it there. `setHeaders` keeps the token on the request and `deleteHeader("Authorization")` takes it off. An `Authorization` header that the script sets is sent in place of the token, also when no token can be had; in Bruno the token wins.
+An OAuth2 token is fetched after the pre-request script, with the variables the script set, so `req` does not show it there. `setHeaders` keeps the token on the request and `deleteHeader("Authorization")` takes it off. An `Authorization` header that the script sets is sent in place of the token, also when no token can be had; in Bruno the token wins. A value that the script only copied from the request, as `req.setHeaders({ ...req.getHeaders() })` does, is replaced by the token.
 
 ### Steering the run
 
