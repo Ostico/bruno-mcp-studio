@@ -115,7 +115,9 @@ export class AuthCheck {
 
   private async existing(given: string): Promise<[string, AuthInFile | undefined]> {
     const filePath = path.resolve(given);
-    const known = await identityOf(filePath);
+    const own = await identityOf(filePath);
+    // A link that no item wrote yet still shows what its file holds.
+    const known = this.files.has(own) ? own : await realPathOf(filePath);
     return [filePath, this.files.has(known) ? this.files.get(known) : await readAuth(filePath)];
   }
 

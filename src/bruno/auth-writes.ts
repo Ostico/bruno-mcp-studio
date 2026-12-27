@@ -82,8 +82,8 @@ export function viewAuthFields(mode: string, stored: Record<string, unknown>): R
   return Object.fromEntries(
     Object.entries(stored)
       .filter(([name]) => known.fields.includes(name) && !(name === 'in' && stored.placement))
-      // YAML reads an unquoted `12345` as a number, and a write takes only texts.
-      .map(([name, value]) => [name, typeof value === 'number' || typeof value === 'boolean' ? String(value) : value]),
+      // YAML reads an unquoted `12345` as a number and a key without a value as null, and a write takes only texts.
+      .map(([name, value]) => [name, value === null ? '' : typeof value === 'number' || typeof value === 'boolean' ? String(value) : value]),
   );
 }
 

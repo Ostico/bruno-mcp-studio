@@ -483,3 +483,14 @@ it.each(FORMATS)('a note says that a run refuses an oauth2 request without an ac
     ]);
   }
 });
+
+it('a credential key without a value is shown blank and is accepted back', async () => {
+  const root = await collection('yml');
+  const path = await seedText(root, 'yml', [
+    'info:', '  name: Blank', '  type: http', 'http:', '  method: GET', '  url: https://api.test/items',
+    '  auth:', '    type: digest', '    username: ada', '    password:', '',
+  ].join('\n'));
+  const { auth } = await view(path);
+  expect(auth.config).toEqual({ username: 'ada', password: '' });
+  await ok('write_request', { filePath: path, auth: { type: 'digest', config: auth.config } });
+});

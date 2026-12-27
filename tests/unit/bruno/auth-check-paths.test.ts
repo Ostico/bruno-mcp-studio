@@ -56,6 +56,17 @@ describe.each(FORMATS)('.%s', (fmt) => {
     expect(await check.refusal({ filePath: link }, PARTIAL)).toContain('are required');
   });
 
+  it('an edit through a link to a file starts from what an earlier item left in that file', async () => {
+    const { path } = await twoPaths();
+    const link = join(path, '..', `other.${fmt}`);
+    await fs.symlink(path, link);
+    const check = new AuthCheck();
+    await check.refusal({ filePath: path }, NONE);
+    expect(await check.refusal({ filePath: link }, PARTIAL)).toContain('are required');
+    await check.refusal({ filePath: path }, FULL);
+    expect(await check.refusal({ filePath: link }, PARTIAL)).toBeUndefined();
+  });
+
   it('a link to a file is found in other letter case', async () => {
     const { path } = await twoPaths();
     const link = join(path, '..', `Other.${fmt}`);

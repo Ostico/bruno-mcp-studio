@@ -252,6 +252,20 @@ describe('a run follows the OAuth2 fields of the file', () => {
       expect(authorization('http')).toBe('DPoP ACCESS-TOK');
     });
 
+    it('the error for a parameter that no header can hold names the one of its own request', async () => {
+      const named = (name: string) => ({
+        additionalParameters: { token: [{ name, value: 'v', enabled: true, sendIn: 'headers' }] },
+      });
+      const root = await collection(fmt);
+      await seed(root, fmt, { ...oauth2Item(named('{{one}}')), name: 'A', seq: 1 }, 'a');
+      await seed(root, fmt, { ...oauth2Item(named('{{two}}')), name: 'B', seq: 2 }, 'b');
+      const [first, second] = results(await run(root, { one: 'bad name', two: 'bad name' }));
+
+      expect(first.error).toContain('"{{one}}"');
+      expect(second.error).toContain('"{{two}}"');
+      expect(tokenCalls).toHaveLength(0);
+    });
+
     it('a missing id_token is reported and the access token is not sent in its place', async () => {
       tokenAnswer = () => ({ access_token: 'ACCESS-TOK' });
       const root = await collection(fmt);

@@ -42,7 +42,7 @@ export interface OAuth2Config {
   /** Which token of the answer to use: `access_token` unless the file says `id_token`. */
   tokenSource?: string;
   /** `written` is the name as the file has it, with its placeholders. */
-  parameters?: (TokenParameter & { written?: string })[];
+  parameters?: (TokenParameter & { written: string })[];
 }
 
 export interface TokenOutcome {
@@ -150,6 +150,18 @@ function formBody(config: OAuth2Config, useHeaderForClient: boolean): URLSearchP
   return body;
 }
 
+/** The parameter that no header can hold, named as the file writes it: a variable in the name can hold a credential. */
+function unsendableParameter(config: OAuth2Config): string | undefined {
+  return parametersIn('header', config).find(({ name, value }) => {
+    try {
+      new Headers([[name, value]]);
+      return false;
+    } catch {
+      return true;
+    }
+  })?.written;
+}
+
 /**
  * Fetch an access token, or explain why not.
  *
@@ -163,6 +175,11 @@ export async function fetchAccessToken(
   fetchFn: typeof fetch,
   cache: TokenCache,
 ): Promise<TokenOutcome> {
+  // Before the cache, which would answer with the name that another request has for it.
+  const unsendable = unsendableParameter(config);
+  if (unsendable !== undefined) {
+    return { error: `oauth2 token request failed: the additional parameter "${unsendable}" cannot be sent as a header` };
+  }
   const key = cacheKey(config);
   const cached = cache.get(key);
   if (cached) {
@@ -256,13 +273,7 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     headers.Authorization = `Basic ${Buffer.from(pair).toString('base64')}`;
   }
 
-  for (const { name, value, written = '' } of parametersIn('header', config)) {
-    try {
-      new Headers([[name, value]]);
-    } catch {
-      // Not the name that was sent: a variable in it can hold a credential.
-      return { error: `oauth2 token request failed: the additional parameter "${written}" cannot be sent as a header` };
-    }
+  for (const { name, value } of parametersIn('header', config)) {
     // One name in two spellings would be sent as one header with both values.
     const same = Object.keys(headers).find((known) => known.toLowerCase() === name.toLowerCase());
     if (same !== undefined) delete headers[same];
