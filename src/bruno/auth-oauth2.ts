@@ -20,6 +20,7 @@
  * each reach an address nobody checked, `http://169.254.169.254/` included.
  */
 import { createHash } from 'node:crypto';
+import { checkedFetch } from './checked-fetch.js';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { readBodyCapped } from './response-wrapper.js';
 import { validateUrl } from './url-validator.js';
@@ -292,7 +293,7 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
   let pinned: DispatcherResult | undefined;
   try {
     pinned = await buildDispatcher({}, new URL(config.accessTokenUrl).hostname, check.addresses);
-    response = await (pinned?.fetch ?? fetchFn)(url, {
+    response = await checkedFetch(pinned?.fetch ?? fetchFn)(url, {
       method: 'POST',
       headers,
       body: formBody(config, useHeaderForClient).toString(),

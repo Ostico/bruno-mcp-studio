@@ -130,6 +130,14 @@ describe('the handshake', () => {
     expect(dials[0].options.headers).toEqual({ 'x-on': 'yes' });
   });
 
+  it('masks the key it puts in the query, whatever its name', async () => {
+    const result = await call({
+      auth: { type: 'api-key', key: 'custkey', value: 'SUPERSECRET', placement: 'queryparams' },
+    });
+    expect(dials[0].url).toBe('ws://127.0.0.1:8080/?custkey=SUPERSECRET');
+    expect(result.url).toBe('ws://127.0.0.1:8080/?custkey=REDACTED');
+  });
+
   it('never enables redirect following', async () => {
     await call();
     // Enabling it would move a credentialed handshake to a host that never passed

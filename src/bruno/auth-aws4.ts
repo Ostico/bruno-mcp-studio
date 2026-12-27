@@ -26,7 +26,7 @@ export function awsCredentials(
 ): AwsCredentials | undefined {
   const unusable: string[] = [];
   // No AWS value holds a line break or a space at either end, so one there came
-  // with a paste. One inside would make fetch quote the whole header in its error.
+  // with a paste. One inside is reported by the name of its field.
   const field = (name: string): string => {
     const value = subst(String(auth[name] ?? '')).trim();
     // eslint-disable-next-line no-control-regex

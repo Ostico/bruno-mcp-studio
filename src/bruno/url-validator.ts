@@ -233,9 +233,11 @@ export async function validateUrl(
   // 1. Check scheme against the set this caller permits
   const scheme = parsed.protocol.replace(/:$/, '').toLowerCase();
   if (!allowedSchemes.includes(scheme)) {
+    // Without `//` this can be the start of `user:password@host`, and not a scheme.
+    const named = /^\s*[a-z][a-z0-9+.-]*:\/\//i.test(candidate) ? `: ${scheme}` : ', or none given';
     return {
       valid: false,
-      reason: `Blocked scheme: ${scheme}. Only ${allowedSchemes.join(' and ')} are allowed`,
+      reason: `Blocked scheme${named}. Only ${allowedSchemes.join(' and ')} are allowed`,
     };
   }
 

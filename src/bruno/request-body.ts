@@ -11,7 +11,7 @@
 
 import { readFile } from 'node:fs/promises';
 import { substitute } from './env-loader.js';
-import { stripJsonComments } from './json-body.js';
+import { describeJsonParseFailure, stripJsonComments } from './json-body.js';
 import { confineUploadPath } from './upload-path.js';
 import type { BruFilePart, BruGraphql, FormUrlEncodedPart } from './types.js';
 
@@ -97,10 +97,8 @@ export function buildGraphqlBody(
   // belongs, and a server error about a field the author did not write.
   try {
     envelope.variables = JSON.parse(substituted) as unknown;
-  } catch (error) {
-    throw new Error(
-      `Failed to parse GraphQL variables: ${error instanceof Error ? error.message : String(error)}`,
-    );
+  } catch {
+    throw new Error(`Failed to parse GraphQL variables: ${describeJsonParseFailure(substituted)}`);
   }
   return JSON.stringify(envelope);
 }
