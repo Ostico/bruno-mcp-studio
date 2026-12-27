@@ -365,15 +365,19 @@ it('additional parameters without an oauth2 block are reported, because a save d
   warn.mockRestore();
 });
 
-it.each([['between', '[1, 3]', '1,3'], ['eq', '[a]', 'a'], ['contains', '[1.10]', '1.10']])(
+it.each([
+  ['between', '[1, 3]', '1,3'], ['eq', '[a]', 'a'], ['contains', '[1.10]', '1.1'],
+  ['between', '[a, 1.10]', 'a,1.1'], ['between', '[1.10, [0123, ~]]', '1.1,123,'],
+])(
   'an assertion %s with the list %s keeps the text Bruno reads for it', async (operator, list, text) => {
     const content = ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/x',
       'runtime:', '  assertions:', '    - expression: res.body.n', `      operator: ${operator}`, `      value: ${list}`,
       'vars:', '  preRequest:', '    - name: old', `      value: ${list}`, ''].join('\n');
-    expect(parseYamlRequest(content).assert).toEqual([{ name: 'res.body.n', value: `${operator} ${text.replace('1.10', '1.1')}` }]);
-    expect(parseYamlRequest(content).vars?.preRequest?.[0]?.value).toBe(text.replace('1.10', '1.1'));
+    expect(parseYamlRequest(content).assert).toEqual([{ name: 'res.body.n', value: `${operator} ${text}` }]);
+    expect(parseYamlRequest(content).vars?.preRequest?.[0]?.value).toBe(text);
     const after = await edit(await seedText(await collection('yml'), 'yml', content), { url: 'https://other.test/y' });
-    expect(after).toMatch(new RegExp(`value: "?${text.replace('.', '\\.')}"?\n`));
+    expect(parseYamlRequest(after).assert).toEqual([{ name: 'res.body.n', value: `${operator} ${text}` }]);
+    expect(parseYamlRequest(after).vars?.preRequest?.[0]?.value).toBe(text);
   },
 );
 

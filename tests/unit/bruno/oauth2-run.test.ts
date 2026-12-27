@@ -348,6 +348,24 @@ describe('a run follows the OAuth2 fields of the file', () => {
         expect(sent()).toEqual(['Bearer ACCESS-TOK', 'Bearer ACCESS-TOK']);
       });
 
+      it('sends the token of a request that spells the same header in other letter case', async () => {
+        const named = (name: string) => ({
+          additionalParameters: { token: [{ name, value: 'one', enabled: true, sendIn: 'headers' }] },
+        });
+        await pair(named('X-Tenant'), { ...OFF, ...named('x-tenant') });
+
+        expect(sent()).toEqual(['Bearer ACCESS-TOK', 'Bearer ACCESS-TOK']);
+      });
+
+      it('does not send the token of a request whose body parameter differs in letter case', async () => {
+        const named = (name: string) => ({
+          additionalParameters: { token: [{ name, value: 'one', enabled: true, sendIn: 'body' }] },
+        });
+        await pair(named('Tenant'), { ...OFF, ...named('tenant') });
+
+        expect(sent()).toEqual(['Bearer ACCESS-TOK', null]);
+      });
+
       it('does not keep a later request from fetching the token', async () => {
         await pair(OFF, {});
 

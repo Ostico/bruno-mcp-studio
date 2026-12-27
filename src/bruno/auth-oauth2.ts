@@ -94,7 +94,10 @@ export function isAutomatableGrant(grantType: string | undefined): boolean {
  */
 function cacheKey(config: OAuth2Config): string {
   // `written` is for an error message: two spellings of one name ask for the same token.
-  const parameters = config.parameters?.map(({ name, value, sendIn }) => [name, value, sendIn]);
+  // So do two spellings of a header name that differ only in letter case.
+  const parameters = config.parameters?.map(
+    ({ name, value, sendIn }) => [sendIn === 'header' ? name.toLowerCase() : name, value, sendIn],
+  );
   const secret = createHash('sha256')
     .update([config.clientSecret ?? '', config.password ?? '', JSON.stringify(parameters)].join('\0'))
     .digest('hex');

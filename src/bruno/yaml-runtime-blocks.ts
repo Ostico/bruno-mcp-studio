@@ -29,7 +29,7 @@
  */
 import { isAssertOperator, isUnaryOperator } from './assert-operators.js';
 import { YamlAssertion, YamlVar } from './types.js';
-import { toJsonText } from './yaml-read.js';
+import { listText, toJsonText } from './yaml-read.js';
 
 /**
  * Split Bruno's packed `"<operator> <value>"` into upstream's two fields.
@@ -67,7 +67,8 @@ export function joinAssertionValue(operator: unknown, value: unknown): string {
   const op = operator === undefined || operator === null ? 'eq' : String(operator);
   if (value === undefined || value === null) return op;
   // A list is the text `1,3`, as Bruno reads it: `between` takes its two bounds from that.
-  return `${op} ${typeof value === 'object' && !Array.isArray(value) ? toJsonText(value) : String(value)}`;
+  if (Array.isArray(value)) return `${op} ${listText(value)}`;
+  return `${op} ${typeof value === 'object' ? toJsonText(value) : String(value)}`;
 }
 
 /**

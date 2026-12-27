@@ -81,7 +81,7 @@ export class AuthCheck {
       const after = { ...file, auth: authAfterWrite(file, auth) };
       if (!('filePath' in target)) {
         if (!await this.isThere(filePath)) this.files.set(await identityOf(filePath), after);
-      } else if (target.filename) {
+      } else if (target.filename !== undefined) {
         await this.rename(filePath, target.filename, after);
       } else {
         this.files.set(await identityOf(filePath), after);
@@ -98,26 +98,40 @@ export class AuthCheck {
     if (!renamed.ok) return;
     const [from, to] = [await identityOf(filePath), await identityOf(renamed.target)];
     if (from !== to && await this.isThere(renamed.target)) {
-      // Two names of one file are free for each other. A file that only the batch has is not on the disk to compare.
-      const free = !this.files.has(to) && await ensureRenameTargetFree(filePath, renamed.target).catch(() => undefined);
-      if (!free || !free.ok) return;
+      // Two names of one file are free for each other. A write puts a new file in place of
+      // a hard link, so the disk answers only for names that no item wrote.
+      const [source, taken] = [await this.contentOf(filePath), await this.contentOf(renamed.target)];
+      const onDisk = !this.files.has(source) && !this.files.has(taken)
+        && await ensureRenameTargetFree(filePath, renamed.target).catch(() => undefined);
+      if (source !== taken && !(onDisk && onDisk.ok)) return;
     }
     this.files.set(from, undefined);
     this.files.set(to, after);
   }
 
+  /** The file whose content a path shows: each link is followed, up to one that an item wrote or moved. */
+  private async contentOf(filePath: string): Promise<string> {
+    const passed = new Set<string>();
+    let file = await identityOf(filePath);
+    while (!this.files.has(file) && !passed.has(file)) {
+      passed.add(file);
+      const target = await fs.readlink(file).catch(() => undefined);
+      if (target === undefined) break;
+      file = await identityOf(path.resolve(path.dirname(file), target));
+    }
+    return file;
+  }
+
   /** Whether the file is there after the writes asked about so far. */
   private async isThere(filePath: string): Promise<boolean> {
-    const known = await identityOf(filePath);
+    const known = await this.contentOf(filePath);
     if (this.files.has(known)) return this.files.get(known) !== undefined;
     return fs.access(filePath).then(() => true, () => false);
   }
 
   private async existing(given: string): Promise<[string, AuthInFile | undefined]> {
     const filePath = path.resolve(given);
-    const own = await identityOf(filePath);
-    // A link that no item wrote yet still shows what its file holds.
-    const known = this.files.has(own) ? own : await realPathOf(filePath);
+    const known = await this.contentOf(filePath);
     return [filePath, this.files.has(known) ? this.files.get(known) : await readAuth(filePath)];
   }
 

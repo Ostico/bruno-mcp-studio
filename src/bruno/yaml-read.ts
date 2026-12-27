@@ -121,6 +121,11 @@ export function plainText(text: string): string {
   return text.startsWith(SPELLED) ? String(parseYamlText(text.slice(SPELLED.length))) : text;
 }
 
+/** A list as the one text a reader of the file has for it, such as `1,3`. */
+export function listText(list: unknown[]): string {
+  return list.map((item) => (Array.isArray(item) ? listText(item) : plainText(String(item ?? '')))).join(',');
+}
+
 /** A text with every number that `parseYamlForEdit` marked as the file spelled it. */
 export function withNumbers(yaml: string): string {
   return yaml.replaceAll(SPELLED, '');

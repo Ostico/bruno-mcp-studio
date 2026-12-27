@@ -1,4 +1,4 @@
-import { parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from './yaml-read.js';
+import { listText, parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from './yaml-read.js';
 import { toHttpMethod, toBodyType } from './parse-guards.js';
 import { normalizeTags } from './meta-tags.js';
 import {
@@ -381,7 +381,7 @@ function parseYamlVarList(raw: unknown): YamlVar[] {
     .map((v) => {
       const entry: YamlVar = {
         name: String(v.name),
-        value: Array.isArray(v.value) ? String(v.value) : serializeVariableValue(v.value),
+        value: Array.isArray(v.value) ? listText(v.value) : serializeVariableValue(v.value),
       };
       if (v.disabled === true) entry.disabled = true;
       if (v.local === true) entry.local = true;

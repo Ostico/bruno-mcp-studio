@@ -67,6 +67,36 @@ describe.each(FORMATS)('.%s', (fmt) => {
     expect(await check.refusal({ filePath: link }, PARTIAL)).toBeUndefined();
   });
 
+  it('an edit through a link to a link starts from what an earlier item left in any of them', async () => {
+    for (const written of ['inner', 'seeded']) {
+      const { path } = await twoPaths();
+      const [inner, outer] = ['inner', 'outer'].map((name) => join(path, '..', `${name}.${fmt}`));
+      await fs.symlink(path, inner!);
+      await fs.symlink(`inner.${fmt}`, outer!);
+      const check = new AuthCheck();
+      await check.refusal({ filePath: join(path, '..', `${written}.${fmt}`) }, NONE);
+      expect(await check.refusal({ filePath: outer! }, PARTIAL)).toContain('are required');
+    }
+  });
+
+  it('a file that an item wrote can take the name of a link to it', async () => {
+    const { path } = await twoPaths();
+    const link = join(path, '..', `other.${fmt}`);
+    await fs.symlink(path, link);
+    const check = new AuthCheck();
+    await check.refusal({ filePath: path }, FULL);
+    await check.refusal({ filePath: path, filename: 'other' }, NONE);
+    expect(await check.refusal({ filePath: link }, PARTIAL)).toContain('are required');
+  });
+
+  it('links that go round in a circle are left to the write', async () => {
+    const root = await collection(fmt);
+    const [one, two] = ['one', 'two'].map((name) => join(root, `${name}.${fmt}`));
+    await fs.symlink(two!, one!);
+    await fs.symlink(one!, two!);
+    expect(await new AuthCheck().refusal({ filePath: one! }, PARTIAL)).toBeUndefined();
+  });
+
   it('a link to a file is found in other letter case', async () => {
     const { path } = await twoPaths();
     const link = join(path, '..', `Other.${fmt}`);
@@ -133,6 +163,36 @@ describe.each(FORMATS)('.%s', (fmt) => {
       const check = new AuthCheck();
       await check.refusal({ filePath: path, filename: 'a/b' }, NONE);
       expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+    });
+
+    it('a rename to an empty name', async () => {
+      const { path } = await twoFiles();
+      const check = new AuthCheck();
+      expect(await check.refusal({ filePath: path, filename: '' }, NONE)).toBeUndefined();
+      expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+    });
+
+    it('a rename to a hard link of the file, once an item wrote one of the two', async () => {
+      for (const written of ['seeded', 'linked']) {
+        const { path } = await twoPaths();
+        const linked = join(path, '..', `linked.${fmt}`);
+        await fs.link(path, linked);
+        const check = new AuthCheck();
+        await check.refusal({ filePath: join(path, '..', `${written}.${fmt}`) }, FULL);
+        await check.refusal({ filePath: path, filename: 'linked' }, NONE);
+        expect(await check.refusal({ filePath: linked }, PARTIAL)).toBeUndefined();
+        expect(await check.refusal({ filePath: path }, PARTIAL)).toBeUndefined();
+      }
+    });
+
+    it('a rename to a link that an item wrote', async () => {
+      const { path } = await twoPaths();
+      const link = join(path, '..', `other.${fmt}`);
+      await fs.symlink(path, link);
+      const check = new AuthCheck();
+      await check.refusal({ filePath: link }, FULL);
+      await check.refusal({ filePath: path, filename: 'other' }, NONE);
+      expect(await check.refusal({ filePath: link }, PARTIAL)).toBeUndefined();
     });
 
     it('a rename of a file that an item created, to a name that is taken', async () => {

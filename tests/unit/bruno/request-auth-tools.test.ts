@@ -494,3 +494,15 @@ it('a credential key without a value is shown blank and is accepted back', async
   expect(auth.config).toEqual({ username: 'ada', password: '' });
   await ok('write_request', { filePath: path, auth: { type: 'digest', config: auth.config } });
 });
+
+it.each([['[a, 1]', 'a,1'], ['{ a: 1 }', '[object Object]']])(
+  'a credential %s that is no text is shown as a run sends it and is accepted back', async (written, sent) => {
+    const path = await seedText(await collection('yml'), 'yml', [
+      'info:', '  name: List', '  type: http', 'http:', '  method: GET', '  url: https://api.test/items',
+      '  auth:', '    type: bearer', `    token: ${written}`, '',
+    ].join('\n'));
+    const { auth } = await view(path);
+    expect(auth.config).toEqual({ token: sent });
+    await ok('write_request', { filePath: path, auth: { type: 'bearer', config: auth.config } });
+  },
+);
