@@ -69,6 +69,16 @@ export function isAutomatableGrant(grantType: string | undefined): boolean {
   return AUTOMATABLE.has(grantType ?? '');
 }
 
+/** Bruno sends the client in the body unless the file names the Basic header. */
+function clientInHeader({ credentialsPlacement }: OAuth2Config): boolean {
+  return credentialsPlacement === 'basic_auth_header';
+}
+
+/** The field of the answer that holds the token. */
+function tokenField({ tokenSource }: OAuth2Config): 'id_token' | 'access_token' {
+  return tokenSource === 'id_token' ? 'id_token' : 'access_token';
+}
+
 /**
  * A key identifying "the same token" within one group.
  *
@@ -108,8 +118,9 @@ function cacheKey(config: OAuth2Config): string {
     config.clientId,
     config.scope,
     config.username,
-    config.credentialsPlacement,
-    config.tokenSource,
+    // As they are sent: a field left out and its default written out ask for the same token.
+    clientInHeader(config),
+    tokenField(config),
     secret,
   // Written as an escape, not as a literal NUL byte. The byte itself was in the
   // source until now, which made git classify the whole file as binary: every
@@ -243,7 +254,8 @@ export async function resolveOAuth2(
       written: parameter.name,
       name: substitute(parameter.name, vars),
       value: substitute(parameter.value, vars),
-    })),
+    // As in Bruno: a variable can leave a parameter without a name, and then it is not sent.
+    })).filter(({ name }) => name !== ''),
   };
   if (autoFetchToken === false && config.accessTokenUrl) {
     // The file asks for no token request, but a token that the group already has is still used.
@@ -267,7 +279,7 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
   // Bruno offers the client credentials in the body or as HTTP Basic; body is
   // its default and the one RFC 6749 calls out for clients without a registered
   // secret, so an unset value follows it.
-  const useHeaderForClient = config.credentialsPlacement === 'basic_auth_header';
+  const useHeaderForClient = clientInHeader(config);
   const headers: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
     Accept: 'application/json',
@@ -340,7 +352,7 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     };
   }
 
-  const source = config.tokenSource === 'id_token' ? 'id_token' : 'access_token';
+  const source = tokenField(config);
   const token = (payload as Partial<Record<typeof source, unknown>> | null)?.[source];
   // A header cannot begin or end with a space or a line break, and an endpoint can add one to its token.
   const bare = typeof token === 'string' ? token.trim() : '';

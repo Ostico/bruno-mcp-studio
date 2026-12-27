@@ -61,7 +61,7 @@ The files are Bruno's, and what this server implements is meant to behave as it 
 
 ### Known limits
 
-- **Auth:** NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused. AWS Signature v4 is for HTTP requests, and takes its keys from the file or from variables: `profileName` is not read, because it would use the AWS keys of the machine that runs the collection.
+- **Auth:** NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused. AWS Signature v4 is for HTTP requests, and takes its keys from the file or from variables: `profileName` is not read, because it would use the AWS keys of the machine that runs the collection. An OAuth2 token always goes in the `Authorization` header: a run does not put it in the URL, and warns when the file asks for that.
 - **Script API:** the calls listed under [Scripts](#scripts) are the ones available. Others, such as `bru.sendRequest`, are not, and `require()` offers `crypto-js` and `tv4` only.
 - **Workspace global environments** are not read.
 - **The shell's environment** is not exposed as `{{process.env.NAME}}`. Only the collection's `.env` file is.

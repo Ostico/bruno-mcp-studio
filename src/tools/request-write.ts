@@ -189,9 +189,9 @@ const filePathField = z.string().min(1, 'File path is required')
     + 'or get_collection_stats. Only provided fields are updated; every other field is kept.');
 
 const filenameField = z.string()
-  .describe('Renames the file, keeping it in its own folder. Basename only, no path separators. The extension is ' +
-    'optional and must match the collection\'s format if given. Refused if another file of that name ' +
-    'already exists. The new path comes back in the response; use it as filePath from then on. Only valid ' +
+  .describe('Renames the file in its own folder. Basename only, no path. The extension is ' +
+    'optional and must match the collection\'s format if given. Refused if that name is taken. ' +
+    'The new path comes back in the response; use it as filePath from then on. Only valid ' +
     'on an existing request.');
 
 const kindField = z.enum(['http', 'websocket', 'grpc'])
@@ -211,7 +211,8 @@ const headersField = z.record(z.string());
 const authField = z.object({
   type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'])
     .describe('inherit: folder/collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region. '
-      + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope, additionalParameters.'),
+      + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope, '
+      + 'additionalParameters; password grant: also username, password.'),
   // zod drops this one key from a record without a word, so it is refused as a key.
   config: z.record(z.string().refine((key) => key !== '__proto__', 'not a field of any auth type'), z.unknown())
 });
