@@ -8,7 +8,7 @@
 
 import { promises as fs } from 'fs';
 import { join, dirname, basename } from 'path';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 
 export type CollectionFormat = 'yaml' | 'bru';
 
@@ -40,7 +40,7 @@ export async function detectFormat(
   const yamlConfigPath = join(collectionPath, 'opencollection.yml');
   try {
     const content = await fs.readFile(yamlConfigPath, 'utf-8');
-    const parsed = parseYaml(content);
+    const parsed = parseYamlText(content) as { info?: { name?: unknown } } | null;
     const name =
       parsed && typeof parsed === 'object' && parsed.info && typeof parsed.info.name === 'string'
         ? parsed.info.name

@@ -78,6 +78,12 @@ describe('getCollectionStats environmentDetails — edge cases', () => {
     expect(stats.environmentDetails).toEqual([{ name: 'bare', variables: [] }]);
   });
 
+  it('lists a variable whose name is an unquoted number', async () => {
+    await fs.writeFile(join(dir, 'environments', 'n.yml'), 'variables:\n  - name: 5\n    value: x\n', 'utf-8');
+
+    expect((await getCollectionStats(dir)).environmentDetails).toEqual([{ name: 'n', variables: ['5'] }]);
+  });
+
   it('sorts environments by name', async () => {
     for (const n of ['staging', 'dev', 'prod']) {
       await fs.writeFile(

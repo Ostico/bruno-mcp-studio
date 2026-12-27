@@ -29,6 +29,7 @@
  */
 import { isAssertOperator, isUnaryOperator } from './assert-operators.js';
 import { YamlAssertion, YamlVar } from './types.js';
+import { plainText, textOf, toJsonText } from './yaml-read.js';
 
 /**
  * Split Bruno's packed `"<operator> <value>"` into upstream's two fields.
@@ -65,7 +66,9 @@ export function splitAssertionValue(raw: string): { operator: string; value?: st
 export function joinAssertionValue(operator: unknown, value: unknown): string {
   const op = operator === undefined || operator === null ? 'eq' : String(operator);
   if (value === undefined || value === null) return op;
-  return `${op} ${String(value)}`;
+  // A list is the text `1,3`, as Bruno reads it: `between` takes its two bounds from that.
+  if (Array.isArray(value)) return `${op} ${textOf(value)}`;
+  return `${op} ${typeof value === 'object' ? toJsonText(value) : String(value)}`;
 }
 
 /**
@@ -84,9 +87,9 @@ function isTypedValue(value: unknown): value is { type: unknown; data: unknown }
  * pretty-printed JSON rather than `String()`; upstream's
  * `serializeVariableValue` does the same, and it is the other half of L11.
  */
-function serializeVariableValue(value: unknown): string {
+export function serializeVariableValue(value: unknown): string {
   if (value === undefined || value === null) return '';
-  if (typeof value === 'object') return JSON.stringify(value, null, 2);
+  if (typeof value === 'object') return toJsonText(value, 2);
   return String(value);
 }
 
@@ -94,7 +97,7 @@ function serializeVariableValue(value: unknown): string {
 function readVariableValue(raw: unknown): { value: string; dataType?: string } {
   if (!isTypedValue(raw)) return { value: serializeVariableValue(raw) };
 
-  const value = raw.data === undefined || raw.data === null ? '' : String(raw.data);
+  const value = serializeVariableValue(raw.data);
   const type = typeof raw.type === 'string' ? raw.type : 'string';
   return type === 'string' ? { value } : { value, dataType: type };
 }
@@ -134,9 +137,14 @@ export function variablesToYaml(vars: YamlVar[]): Record<string, unknown>[] {
   }));
 }
 
+/** Whether an entry has a name. YAML reads an unquoted `123` as a number, and an entry left out here is lost by an edit. */
+export function isNamed(entry: Record<string, unknown>): boolean {
+  return typeof entry.name === 'string' || typeof entry.name === 'number';
+}
+
 export function variablesFromYaml(raw: unknown): YamlVar[] {
   return asRecordArray(raw)
-    .filter((v) => typeof v.name === 'string')
+    .filter(isNamed)
     .map((v) => {
       const { value, dataType } = readVariableValue(v.value);
       const entry: YamlVar = { name: String(v.name), value };
@@ -156,7 +164,7 @@ export function postResponseVarsToYaml(vars: YamlVar[]): Record<string, unknown>
   return vars.map((v) => ({
     type: 'set-variable',
     phase: 'after-response',
-    selector: { expression: v.value, method: 'jsonq' },
+    selector: { expression: plainText(v.value), method: 'jsonq' },
     variable: { name: v.name, scope: v.local === true ? 'request' : 'runtime' },
     ...(v.disabled === true ? { disabled: true } : {}),
   }));
@@ -180,7 +188,7 @@ export function postResponseVarsFromYaml(raw: unknown): YamlVar[] {
       const selector = (a.selector ?? {}) as Record<string, unknown>;
       const variable = (a.variable ?? {}) as Record<string, unknown>;
       const entry: YamlVar = {
-        name: typeof variable.name === 'string' ? variable.name : '',
+        name: isNamed(variable) ? String(variable.name) : '',
         value: typeof selector.expression === 'string' ? selector.expression : '',
       };
       if (a.disabled === true) entry.disabled = true;

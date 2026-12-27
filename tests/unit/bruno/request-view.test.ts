@@ -291,6 +291,7 @@ get {
 
 auth:oauth2 {
   grant_type: client_credentials
+  access_token_url: https://idp.example.com/token
   client_id: id
 }
 `);
@@ -602,7 +603,9 @@ http:
     ['    grantType: client_credentials', undefined],
     ['    grantType: password', undefined],
     ['    grantType: implicit', 'implicit'],
-    ['    flow: client_credentials', 'unset'],
+    ['    flow: client_credentials', undefined],
+    ['    flow: resource_owner_password_credentials', undefined],
+    ['    flow: implicit', 'implicit'],
     ['', 'unset'],
   ])('says whether a run applies an oauth2 block: %s', (line, grant) => {
     expect(viewYaml(`info:
@@ -613,10 +616,23 @@ http:
   url: https://api.example.com/d
   auth:
     type: oauth2
+    accessTokenUrl: https://idp.example.com/token
 ${line}
 `).notes).toEqual(grant === undefined ? [] : [
       `oauth2 grant "${grant}" is stored in the file but not applied at run time; only client_credentials and password are`,
     ]);
+  });
+
+  it.each([['grpc', 'grpc'], ['websocket', 'websocket']])('shows the auth of a %s request', (type, block) => {
+    expect(viewYaml(`info:
+  name: A
+  type: ${type}
+${block}:
+  url: wss://api.example.com
+  auth:
+    type: bearer
+    token: "{{t}}"
+`).auth).toEqual({ mode: 'bearer', config: { token: '{{t}}' } });
   });
 
   it.each(['ntlm', 'wsse'])('warns that %s auth is stored but never sent', (mode) => {

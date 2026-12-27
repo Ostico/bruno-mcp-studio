@@ -1,6 +1,6 @@
 import { promises as fs } from 'fs';
 import { resolve as resolvePath } from 'path';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 
 /**
  * `workspacePath` is on every outcome so a report can name the file it
@@ -49,7 +49,7 @@ export async function unregisterCollectionFromWorkspace(
 
   let parsed: unknown;
   try {
-    parsed = parseYaml(content);
+    parsed = parseYamlText(content);
   } catch (reason) {
     // `String` rather than a message-or-not branch: the parser's own toString
     // already reads as "YAMLParseError: …", and a branch nothing can reach is a

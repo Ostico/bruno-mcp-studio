@@ -14,6 +14,7 @@
  * is decidable from the request alone.
  */
 import { isAutomatableGrant } from './auth-oauth2.js';
+import { readOAuth2 } from './oauth2-config.js';
 import { awsCredentials, type AwsCredentials } from './auth-aws4.js';
 import type { YamlAuth } from './types.js';
 
@@ -31,7 +32,8 @@ const QUERY_PLACEMENTS = new Set(['query', 'queryparams']);
 
 /** True when an api-key auth block asks for the credential in the query string. */
 function isQueryPlacement(auth: Exclude<YamlAuth, 'inherit'>): boolean {
-  const placement = auth.in ?? auth.placement;
+  // Bruno reads `placement`. It is blank or absent where only `in` says the place.
+  const placement = auth.placement || auth.in;
   return typeof placement === 'string' && QUERY_PLACEMENTS.has(placement.toLowerCase());
 }
 
@@ -59,10 +61,15 @@ export type AuthDisposition =
   | { outcome: 'query'; key: string; value: string }
   /** The request must be signed with these when it is sent. HTTP only. */
   | { outcome: 'sign'; credentials: AwsCredentials }
-  /** This mode cannot be honoured on this transport. The request must not be sent. */
+  /** The credential cannot be sent on this transport. The request must not go out without it. */
   | { outcome: 'refused'; reason: string };
 
 const DONE: AuthDisposition = { outcome: 'done' };
+
+/** What Node and fetch accept in a header: Latin-1 without control characters, a tab allowed. */
+const HEADER_TEXT = /^[\t\x20-\x7e\x80-\xff]*$/;
+/** What gRPC accepts in a metadata text. */
+const METADATA_TEXT = /^[\x20-\x7e]*$/;
 
 /**
  * Modes that place an ordinary request header, and so work on every transport.
@@ -82,7 +89,7 @@ const HEADER_MODES = new Set(['bearer', 'basic', 'api-key', 'apikey', 'oauth2'])
  * bare failure cannot. Only reached for `grpc` and `ws`; the HTTP dispositions
  * are left exactly as they were, warnings included.
  */
-function refuseOnTransport(
+export function refuseOnTransport(
   auth: Exclude<YamlAuth, 'inherit'>,
   transport: AuthTransport,
 ): AuthDisposition | undefined {
@@ -120,7 +127,7 @@ function refuseOnTransport(
   }
 
   if (mode === 'oauth2') {
-    const grant = String((auth as { grantType?: unknown }).grantType ?? '');
+    const grant = readOAuth2(auth).grantType ?? '';
     if (!isAutomatableGrant(grant)) {
       return {
         outcome: 'refused',
@@ -175,6 +182,10 @@ export function apiKeyNames(
  * no auth — are pushed to `warnings` and produce no header, so a run never
  * silently sends an unauthenticated request while claiming the auth was
  * configured.
+ *
+ * An oauth2 token that no header can hold comes back as `{outcome: 'refused'}` on
+ * every transport: the file names an identity, and the request must not go out
+ * as nobody.
  *
  * On a non-HTTP transport the same principle needs a stronger outcome, because
  * some of those "no header, plus a warning" cases are HTTP-shaped: digest is
@@ -301,18 +312,35 @@ export function applyAuth(
     }
 
     case 'oauth2': {
-      const grant = String((auth as { grantType?: unknown }).grantType ?? '');
+      const fields = readOAuth2(auth);
+      const grant = fields.grantType ?? '';
       if (!isAutomatableGrant(grant)) {
         warnings.push(
           `auth type "oauth2" with grant "${grant || 'unset'}" is not applied: it is defined around redirecting a browser to the provider and catching the redirect back, which this server has no way to do. Fetch the token out of band and set the header in a pre-request script, or use the client_credentials or password grant.`,
         );
         return DONE;
       }
-      if (token === undefined) {
-        // The fetch failed; the reason is already a warning from the caller.
-        return DONE;
+      // Why there is none is for the caller to say.
+      if (token === undefined) return DONE;
+      let prefix = subst(fields.tokenHeaderPrefix ?? 'Bearer').trim();
+      if (fields.tokenPlacement === 'url') {
+        prefix = 'Bearer';
+        warnings.push(
+          'the token of the oauth2 auth was sent in the Authorization header: the file puts it in the URL, which a run does not do yet',
+        );
       }
-      headers.Authorization = `Bearer ${token}`;
+      // The client would refuse such a request with an error that quotes the token.
+      const sendable = transport === 'grpc' ? METADATA_TEXT : HEADER_TEXT;
+      const unsendable = [['tokenHeaderPrefix', prefix], ['token', token]].find(([, text]) => !sendable.test(text));
+      if (unsendable) {
+        return {
+          outcome: 'refused',
+          reason: `the ${unsendable[0]} of the oauth2 auth has a character that `
+            + `${transport === 'grpc' ? 'grpc metadata' : 'a header'} cannot hold`,
+        };
+      }
+      // An empty prefix is a choice: some servers want the bare token.
+      headers.Authorization = `${prefix} ${token}`.trim();
       authHeaderNames.push('Authorization');
       return DONE;
     }

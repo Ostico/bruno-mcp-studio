@@ -3,6 +3,7 @@ import { join, dirname, relative, sep } from 'node:path';
 import { collectionBruToJson, dotenvToJson } from '@usebruno/lang';
 import { parseYamlFolder } from './yaml-parser.js';
 import { bruAuthToYamlAuth } from './bru-to-yaml.js';
+import { readOAuth2AdditionalParams } from './bru-parser.js';
 import type { BruAuthMode, BruVarSets, YamlAuth, YamlHeader, YamlVar } from './types.js';
 import { bruVarSetsToYamlVars } from './request-vars.js';
 import { postResponseVarsFromYaml, variablesFromYaml } from './yaml-runtime-blocks.js';
@@ -193,6 +194,10 @@ function normalizeRootAuth(raw: unknown): YamlAuth | undefined {
 function parseBruRoot(content: string, source: string): ParsedRoot {
   const raw = collectionBruToJson(content) as BruRootJson;
   const vars = bruVarSetsToYamlVars(raw.vars);
+  // Bruno's reader returns these beside the auth block they belong to.
+  const additionalParameters = readOAuth2AdditionalParams(raw as Record<string, unknown>);
+  const oauth2 = (raw.auth as { oauth2?: object } | undefined)?.oauth2;
+  if (oauth2 && additionalParameters) Object.assign(oauth2, { additionalParameters });
 
   return {
     headers: headerList(raw.headers),

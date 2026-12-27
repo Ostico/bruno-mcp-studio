@@ -25,7 +25,7 @@ import {
 } from './script-merge.js';
 import { awsScopeWarnings, signAwsRequest } from './auth-aws4.js';
 import { digestRetryHeader } from './auth-digest.js';
-import { createTokenCache, resolveOAuth2, type TokenCache } from './auth-oauth2.js';
+import { createTokenCache, tokenAfterScript, type TokenCache } from './auth-oauth2.js';
 import { buildDispatcher, type DispatcherResult } from './fetch-dispatcher.js';
 import { describeNetworkError } from './network-error.js';
 import {
@@ -51,7 +51,6 @@ import { apiKeyNames } from './auth-apply.js';
 import { redactUrl, stripCredentialHeaders } from './request-redaction.js';
 import { checkedFetch, holdsUserinfo } from './checked-fetch.js';
 import { encodeRequestUrl, shouldEncodeUrl, hasExplicitScheme } from './url-encoder.js';
-import { buildFetchOptions } from './fetch-options.js';
 import { buildMetadata, executeGrpcRequest } from './grpc-transport.js';
 import type { TransportOutcome } from './transport-verification.js';
 import { runTransportPreRequest } from './transport-pre-request.js';
@@ -69,6 +68,7 @@ import {
 export { buildFetchOptions } from './fetch-options.js';
 import type {
   YamlRequest,
+  HeaderChanges,
   MockRequestData,
   ScriptFlow,
   CollectionRunResult,
@@ -268,7 +268,8 @@ async function executeSingleRequest(
   // Merge env + request vars with runtime vars (runtime takes precedence)
   const effectiveVars = currentVariables(surroundings);
 
-  // The result for a request whose intended oauth2 credential could not be obtained.
+  // The result for a request whose intended oauth2 credential could not be obtained,
+  // or is one that a header cannot hold.
   //
   // This used to be a warning on a request that went out anyway, which is a quiet
   // identity substitution: the file says "as this principal", the wire says "as
@@ -288,6 +289,7 @@ async function executeSingleRequest(
     oauthError: string,
     method: string,
     url: string,
+    warnings?: string[],
   ): RequestExecutionResult => ({
     name: yaml.info.name,
     method,
@@ -296,12 +298,18 @@ async function executeSingleRequest(
     duration_ms: 0,
     tests: [],
     error: `${oauthError}. The request was not sent: it authored an oauth2 credential that `
-      + 'could not be obtained, and sending it unauthenticated would exercise an identity the '
+      + 'could not be used, and sending it unauthenticated would exercise an identity the '
       + 'file never asked for — against an endpoint that permits anonymous access it would '
       + 'pass, proving only that anonymous access works. Set the auth type to "none" if the '
       + 'unauthenticated case is what you meant to test.',
-    ...(rootChain?.unapplied.length ? { warnings: rootChain.unapplied } : {}),
+    ...(warnings?.length ? { warnings } : {}),
   });
+
+  // Asked for only when the pre-request script is done, on every kind of request: the
+  // script can write the variables that the token request is filled with, and a request
+  // that it stops or skips needs no token.
+  const tokenFor = (values: Map<string, string>, changes?: HeaderChanges, shown?: Record<string, string>) =>
+    tokenAfterScript(yaml, rootChain, values, tokenCache, changes, shown);
 
   // A pre-request script that threw must stop a transport request the same way it
   // stops an HTTP one: nothing is dialled, and the failure is reported as itself
@@ -346,17 +354,10 @@ async function executeSingleRequest(
   // `status: 0` is this codebase's refusal sentinel.
   if (!yaml.http) {
     if (yaml.grpc) {
-      // The same variable and oauth2 preparation the HTTP path does, in the same
-      // order, because the transport substitutes into a target and a message the
-      // same way a URL and a body are substituted into.
-      const grpcOauth = await resolveOAuth2(yaml, rootChain, effectiveVars, tokenCache);
       const grpcTarget = (values: Map<string, string>) => ({
         url: substitute(yaml.grpc?.url ?? '', values),
         headers: buildMetadata(yaml, (value) => substitute(value, values)),
       });
-      if (grpcOauth.error) {
-        return oauth2Refused(grpcOauth.error, 'GRPC', grpcTarget(effectiveVars).url);
-      }
       // Before the transport, as on the HTTP path: this is the phase whose whole
       // point is to run before substitution, so a variable it writes reaches this
       // request's own placeholders through the vars it hands back.
@@ -374,35 +375,33 @@ async function executeSingleRequest(
         return transportScriptFailed('GRPC', pre.request.url, pre.error, grpcWarnings);
       }
       if (flow.skip) return skippedByScript('GRPC', redactUrl(pre.request.url), grpcWarnings);
+      const oauth = await tokenFor(pre.vars, pre.headerChanges, pre.shownHeaders);
+      if (oauth.error) return oauth2Refused(oauth.error, 'GRPC', pre.request.url, grpcWarnings);
       const outcome = await executeGrpcRequest({
         request: yaml,
         vars: pre.vars,
         collectionRoot,
         rootChain,
         timeoutMs,
-        oauth2Token: grpcOauth.token,
+        oauth2Token: oauth.token,
         urlOverride: pre.urlOverride,
-        metadataChanges: pre.headerChanges,
+        metadataChanges: oauth.changes,
       });
       return verifyTransport({
         ...surroundings,
         outcome,
         scriptRunner,
         request: { ...pre.request, timeout: timeoutMs },
-        extraWarnings: grpcWarnings,
+        extraWarnings: oauth.warning ? [...grpcWarnings, oauth.warning] : grpcWarnings,
       });
     }
 
     if (yaml.websocket) {
-      const wsOauth = await resolveOAuth2(yaml, rootChain, effectiveVars, tokenCache);
       const wsTarget = (values: Map<string, string>) => ({
         url: substitute(yaml.websocket?.url ?? '', values),
         // No auth headers: they are applied inside the transport, after the script.
         headers: handshakeHeaders(yaml, (value) => substitute(value, values)),
       });
-      if (wsOauth.error) {
-        return oauth2Refused(wsOauth.error, 'WS', wsTarget(effectiveVars).url);
-      }
       const pre = await runTransportPreRequest({
         ...surroundings,
         scriptRunner,
@@ -415,21 +414,23 @@ async function executeSingleRequest(
         return transportScriptFailed('WS', pre.request.url, pre.error, pre.warnings, keyNames);
       }
       if (flow.skip) return skippedByScript('WS', redactUrl(pre.request.url, keyNames), pre.warnings);
+      const oauth = await tokenFor(pre.vars, pre.headerChanges, pre.shownHeaders);
+      if (oauth.error) return oauth2Refused(oauth.error, 'WS', pre.request.url, pre.warnings);
       const outcome = await executeWebsocketRequest({
         request: yaml,
         vars: pre.vars,
         rootChain,
-        oauth2Token: wsOauth.token,
+        oauth2Token: oauth.token,
         options: websocketOptions,
         urlOverride: pre.urlOverride,
-        headerChanges: pre.headerChanges,
+        headerChanges: oauth.changes,
       });
       return verifyTransport({
         ...surroundings,
         outcome,
         scriptRunner,
         request: pre.request,
-        extraWarnings: pre.warnings,
+        extraWarnings: oauth.warning ? [...pre.warnings, oauth.warning] : pre.warnings,
       });
     }
 
@@ -446,19 +447,10 @@ async function executeSingleRequest(
     };
   }
 
-  // Before the request is built, because the token becomes one of its headers.
-  // Its own fetch, not the pinned dispatcher below: the token endpoint is a
-  // different host and gets its own SSRF check inside.
-  const oauth = await resolveOAuth2(yaml, rootChain, effectiveVars, tokenCache);
-  if (oauth.error) {
-    return oauth2Refused(oauth.error, yaml.http.method, substitute(yaml.http.url ?? '', effectiveVars));
-  }
-
-  const built = await buildFetchOptions(yaml, effectiveVars, collectionRoot, rootChain, oauth.token);
   const {
     error: preScriptError, timeout: scriptedTimeout, maxRedirects: scriptedRedirects, ...sent
   } = await runHttpPreRequest({
-    ...surroundings, scriptRunner, built, prepared: effectiveVars, collectionRoot, oauth2Token: oauth.token,
+    ...surroundings, scriptRunner, prepared: effectiveVars, collectionRoot, token: tokenFor,
   });
   let { url } = sent;
   const { options, prepared, warnings: authWarnings, authQueryNames = [], aws } = sent;
@@ -506,6 +498,11 @@ async function executeSingleRequest(
   }
 
   if (flow.skip) return skippedByScript(method, shownUrl, authWarnings);
+  // After the script, which can set the variable that a prefix comes from.
+  if (sent.refused) {
+    // Only the notes on the collection: the other warnings are about a request that is sent.
+    return oauth2Refused(sent.refused, method, shownUrl, rootChain?.unapplied);
+  }
 
   // SSRF protection: validate URL before making the request
   const urlCheck = await validateUrl(url);

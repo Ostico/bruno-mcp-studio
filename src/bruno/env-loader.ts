@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'path';
-import { parse as parseYaml, type YAMLParseError } from 'yaml';
+import type { YAMLParseError } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import type { EnvFile, EnvVariable } from './types.js';
 import { parseBruEnvironmentRaw } from './bru-parser.js';
 import { describeParseFailure } from './parse-failure.js';
@@ -128,9 +129,7 @@ export async function loadEnvironment(
 
   let parsed: unknown;
   try {
-    // At its default level the library prints a warning with the source line in
-    // it, and here that line can hold a credential.
-    parsed = parseYaml(content, { logLevel: 'error' });
+    parsed = parseYamlText(content);
   } catch (error) {
     throw environmentFailure(envName, file, `is not valid YAML${yamlErrorPosition(error)}`);
   }

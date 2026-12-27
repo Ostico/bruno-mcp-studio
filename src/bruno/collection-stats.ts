@@ -1,7 +1,7 @@
 import { promises as fs } from 'fs';
 import type { Dirent } from 'fs';
 import { join, relative, dirname } from 'path';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlEnvironmentFile } from './environment.js';
 import { parseYamlRequest } from './yaml-parser.js';
 import { parseBruRequest, parseBruEnvironmentRaw } from './bru-parser.js';
 import { isMetadataFile } from './metadata-files.js';
@@ -10,7 +10,6 @@ import { BrunoError } from './types.js';
 import type {
   CollectionStats,
   EnvironmentDetail,
-  EnvFile,
   RequestDetail,
   RequestDetailFilter,
 } from './types.js';
@@ -99,11 +98,8 @@ async function listEnvironmentDetails(collectionPath: string): Promise<Environme
 
     try {
       const content = await fs.readFile(join(envDir, entry.name), 'utf-8');
-      variables = isYaml
-        ? ((parseYaml(content) as EnvFile | null)?.variables ?? [])
-            .filter((v) => v && typeof v.name === 'string')
-            .map((v) => v.name)
-        : parseBruEnvironmentRaw(content).map((v) => v.name);
+      variables = (isYaml ? parseYamlEnvironmentFile(content, name).variables : parseBruEnvironmentRaw(content))
+        .map((v) => v.name);
     } catch {
       // An unreadable or malformed environment still exists; report it with no
       // variables rather than dropping it from the listing entirely.

@@ -3,6 +3,7 @@
  * Based on the Bru markup language specification
  */
 
+import type { OAuth2Fields } from './oauth2-config.js';
 import type { ScriptEffects, ScriptFlow } from './script-effects.js';
 import type { BruGrpc, BruWs, YamlGrpc, YamlWebsocket } from './transport-requests.js';
 import type { SessionOutcome } from './transport-results.js';
@@ -228,15 +229,7 @@ export interface BruAuth {
     username: string;
     password: string;
   };
-  oauth2?: {
-    grantType: 'authorization_code' | 'client_credentials' | 'password';
-    accessTokenUrl?: string;
-    authorizationUrl?: string;
-    clientId?: string;
-    clientSecret?: string;
-    scope?: string;
-    username?: string;
-    password?: string;
+  oauth2?: OAuth2Fields & {
     /** Extra parameters attached to the authorization/token/refresh calls. */
     additionalParameters?: BruOAuth2AdditionalParameters;
   };
@@ -383,6 +376,9 @@ export interface BruVarSets {
   req?: BruVar[];
   res?: BruVar[];
 }
+
+/** The fields of a credential as a caller names them. All are texts, but the switches and the lists of oauth2. */
+export type AuthConfig = Record<string, unknown>;
 
 /** Where an oauth2 additional parameter is attached to its request. */
 export type BruOAuth2ParamTarget = 'headers' | 'queryparams' | 'body';
@@ -604,7 +600,7 @@ export interface CreateRequestInput {
   };
   auth?: {
     type: AuthType;
-    config: Record<string, string>;
+    config: AuthConfig;
   };
   query?: Record<string, string | number | boolean>;
   /**
@@ -742,7 +738,7 @@ export interface CreateTestSuiteInput {
     };
     auth?: {
       type: AuthType;
-      config: Record<string, string>;
+      config: AuthConfig;
     };
     folder?: string;
   }>;

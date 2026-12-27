@@ -73,6 +73,8 @@ export interface TransportPreRequestResult {
   urlOverride?: string;
   /** Applied over the transport's own header surface. */
   headerChanges?: HeaderChanges;
+  /** The headers that the script was given. */
+  shownHeaders?: Record<string, string>;
   /** From `req.setTimeout`, on a gRPC request. */
   timeout?: number;
   /** The request with the script's changes, for the scripts after it to read as `req`. */
@@ -150,6 +152,7 @@ export async function runTransportPreRequest(
     vars: executionVars,
     ...(urlOverride !== undefined ? { urlOverride } : {}),
     headerChanges,
+    shownHeaders: request.headers,
     ...(label === 'GRPC' ? { timeout } : {}),
     request: {
       ...sent,

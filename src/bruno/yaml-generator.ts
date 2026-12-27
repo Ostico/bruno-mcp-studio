@@ -4,7 +4,8 @@
  * Generates YAML file content from typed structures for opencollection format.
  */
 
-import { stringify as yamlStringify, parse as parseYaml } from 'yaml';
+import { stringify as yamlStringify } from 'yaml';
+import { parseYamlForEdit, withNumbers } from './yaml-read.js';
 import {
   BrunoError,
   type YamlRequest,
@@ -105,7 +106,7 @@ function stringifyYamlDocument(obj: unknown): string {
     }
     out.push(line);
   }
-  return out.join('\n');
+  return withNumbers(out.join('\n'));
 }
 
 /** The three `runtime.scripts` entry types a .yml request can carry. */
@@ -204,7 +205,9 @@ function stripEmpty(obj: unknown): unknown {
   if (typeof obj === 'object') {
     const result: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(obj as Record<string, unknown>)) {
-      const cleaned = stripEmpty(value);
+      // An empty value means something in an auth block: `pkce: {}` is PKCE that is
+      // on, and `header:` with nothing after it is a token without a prefix.
+      const cleaned = key === 'auth' ? value ?? undefined : stripEmpty(value);
       if (cleaned !== undefined) {
         result[key] = cleaned;
       }
@@ -649,7 +652,7 @@ export function removeYamlScript(
 ): string {
   assertYamlScriptType(scriptType);
 
-  const parsed = parseYaml(content) as Record<string, unknown>;
+  const parsed = parseYamlForEdit(content) as Record<string, unknown>;
 
   const runtime = parsed.runtime as Record<string, unknown> | undefined;
   if (!runtime || typeof runtime !== 'object' || !Array.isArray(runtime.scripts)) {
@@ -705,7 +708,7 @@ export function injectYamlScript(
     );
   }
 
-  const parsed = parseYaml(content) as Record<string, unknown>;
+  const parsed = parseYamlForEdit(content) as Record<string, unknown>;
 
   // Ensure runtime.scripts exists
   if (!parsed.runtime || typeof parsed.runtime !== 'object') {

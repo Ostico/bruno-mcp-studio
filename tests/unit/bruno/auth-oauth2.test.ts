@@ -197,6 +197,26 @@ describe('fetching a token', () => {
     expect(new URLSearchParams(fetchFn.mock.calls[0][1].body).get('client_secret')).toBe('resolved');
   });
 
+  it.each(['header', 'query', 'body'])('leaves out a %s parameter whose name comes out empty', async (sendIn) => {
+    const fetchFn = jest.fn().mockResolvedValue(tokenResponse({ access_token: 'AT' }));
+    const place = { header: 'headers', query: 'queryparams', body: 'body' }[sendIn];
+    const parameter = (name: string) => ({ name, value: 'v', sendIn: place, enabled: true });
+    const yaml = {
+      info: { name: 'r', type: 'http' },
+      http: {
+        method: 'GET', url: 'https://api.test',
+        auth: { type: 'oauth2', ...config, additionalParameters: { token: [parameter('{{none}}'), parameter('kept')] } },
+      },
+    } as unknown as YamlRequest;
+
+    expect(await resolveOAuth2(yaml, undefined, new Map([['none', '']]), createTokenCache(), fetchFn as never))
+      .toEqual({ token: 'AT' });
+    const [url, { headers, body }] = fetchFn.mock.calls[0];
+    const names = [...new URL(url).searchParams.keys(), ...Object.keys(headers), ...new URLSearchParams(body).keys()];
+    expect(names).toContain('kept');
+    expect(names).not.toContain('');
+  });
+
   it('resolves inherit against the collection root, like every other mode', async () => {
     const fetchFn = jest.fn().mockResolvedValue(tokenResponse({ access_token: 'AT' }));
     const yaml = { http: { auth: 'inherit' } } as unknown as YamlRequest;
@@ -276,6 +296,16 @@ describe('what counts as the same token', () => {
     // The reason the cache exists: forty requests under one identity are one
     // login, not forty, and a provider that rate-limits issuance is ordinary.
     expect(await fetchTwice({}, {})).toBe(1);
+  });
+
+  it.each([
+    ['a placement left out is the body', {}, { credentialsPlacement: 'body' }, 1],
+    ['an unknown placement is the body too', { credentialsPlacement: 'other' }, { credentialsPlacement: 'body' }, 1],
+    ['the Basic header is another request', {}, { credentialsPlacement: 'basic_auth_header' }, 2],
+    ['a source left out is the access token', {}, { tokenSource: 'access_token' }, 1],
+    ['the id token is another token', {}, { tokenSource: 'id_token' }, 2],
+  ])('compares what is sent, not how the file spells it: %s', async (_, first, second, requests) => {
+    expect(await fetchTwice(first as Record<string, string>, second as Record<string, string>)).toBe(requests);
   });
 
   it('keeps the secret out of the key itself', async () => {

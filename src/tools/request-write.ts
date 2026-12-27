@@ -23,6 +23,7 @@ import {
 } from '../bruno/types.js';
 import { validateToolPath, resolveRequestFile } from './tool-path.js';
 import { topologicalSort } from './topological-sort.js';
+import { AuthCheck } from '../bruno/auth-check.js';
 import { sanitizeRequestFileName } from '../bruno/request-filename.js';
 import {
   inlineScriptsSchema,
@@ -58,7 +59,7 @@ interface WriteRequestArgs {
   url?: string;
   headers?: Record<string, string>;
   body?: z.infer<typeof requestBodySchema>;
-  auth?: { type: string; config: Record<string, string> };
+  auth?: z.infer<typeof authField>;
   query?: Record<string, string | number | boolean>;
   pathParams?: Record<string, string | number | boolean>;
   assert?: z.infer<typeof assertionEntrySchema>[];
@@ -188,19 +189,19 @@ const filePathField = z.string().min(1, 'File path is required')
     + 'or get_collection_stats. Only provided fields are updated; every other field is kept.');
 
 const filenameField = z.string()
-  .describe('Renames the file, keeping it in its own folder. Basename only, no path separators. The extension is ' +
-    'optional and must match the collection\'s format if given. Refused if another file of that name ' +
-    'already exists. The new path comes back in the response; use it as filePath from then on. Only valid ' +
+  .describe('Renames the file in its own folder. Basename only, no path. The extension is ' +
+    'optional and must match the collection\'s format if given. Refused if that name is taken. ' +
+    'The new path comes back in the response; use it as filePath from then on. Only valid ' +
     'on an existing request.');
 
 const kindField = z.enum(['http', 'websocket', 'grpc'])
   .describe('Transport. Defaults to "http". "websocket" and "grpc" take no method and no '
-    + 'body; their payloads are websocket.messages and grpc.messages. Set only when creating: '
-    + 'an existing request cannot change transport.');
+    + 'body; payloads are websocket.messages and grpc.messages. Create only: '
+    + 'it cannot change later.');
 
 const methodField = z.enum(['GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS'])
-  .describe('Required for kind "http", refused for "websocket" and "grpc", which have no '
-    + 'HTTP method. A gRPC request names its RPC method in grpc.method.');
+  .describe('Required for "http", refused for the others. '
+    + 'gRPC names its RPC method in grpc.method.');
 
 const urlField = z.string().min(1, 'URL is required')
   .describe('Required when creating a request. On an existing one it replaces the URL.');
@@ -209,8 +210,11 @@ const headersField = z.record(z.string());
 
 const authField = z.object({
   type: z.enum(['none', 'bearer', 'basic', 'oauth2', 'api-key', 'digest', 'awsv4', 'inherit'])
-    .describe('inherit: folder or collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region.'),
-  config: z.record(z.string())
+    .describe('inherit: folder/collection auth, pass {}. awsv4: accessKeyId, secretAccessKey, service, region. '
+      + 'digest: username, password. oauth2: grantType, accessTokenUrl, clientId, clientSecret, scope, '
+      + 'additionalParameters; password grant: also username, password.'),
+  // zod drops this one key from a record without a word, so it is refused as a key.
+  config: z.record(z.string().refine((key) => key !== '__proto__', 'not a field of any auth type'), z.unknown())
 });
 
 const queryField = z.record(z.union([z.string(), z.number(), z.boolean()]));
@@ -304,6 +308,10 @@ type ResolvedItem = {
   dependencies: string[];
 };
 
+function modelKind(kind: WriteRequestArgs['kind']): CreateRequestInput['kind'] {
+  return kind === 'websocket' ? 'ws' : kind;
+}
+
 function createInputFrom(
   collectionPath: string,
   name: string,
@@ -316,7 +324,7 @@ function createInputFrom(
     // The tool surface spells the transport out; the model uses the token
     // both dialects' parsers resolve to. Mapped here so the wire name and
     // the on-disk kind can differ without either leaking into the other.
-    kind: args.kind === 'websocket' ? 'ws' : args.kind,
+    kind: modelKind(args.kind),
     grpc: args.grpc,
     method: args.method as HttpMethod | undefined,
     url,
@@ -568,6 +576,23 @@ function orderBatch(resolved: ResolvedItem[]): { order: ResolvedItem[] } | { err
   return { order: sorted.order.map((label) => byLabel.get(label)!) };
 }
 
+/** The first item whose auth the write would refuse, in words, or undefined. */
+async function findRefusedAuth(order: ResolvedItem[], collectionPath: string): Promise<string | undefined> {
+  const check = new AuthCheck();
+  for (const { index, label, target, args } of order) {
+    // The write refuses such a file by itself, and nothing should read it before that.
+    if (target.mode === 'edit' && !(await resolveRequestFile(target.filePath, 'filePath')).ok) continue;
+    const refusal = await check.refusal(
+      target.mode === 'edit'
+        ? { filePath: target.filePath, filename: args.filename }
+        : { collectionPath, name: target.name, folder: args.folder, kind: modelKind(args.kind) },
+      args.auth,
+    );
+    if (refusal !== undefined) return `Item ${index + 1} (${label}): ${refusal}. Nothing was written.`;
+  }
+  return undefined;
+}
+
 async function writeBatch(
   ctx: ToolContext,
   collectionPath: string | undefined,
@@ -609,6 +634,11 @@ async function writeBatch(
   const ordered = orderBatch(prepared.resolved);
   if ('error' in ordered) {
     return errorResult(ordered.error);
+  }
+
+  const refusedAuth = await findRefusedAuth(ordered.order, collectionPath);
+  if (refusedAuth !== undefined) {
+    return errorResult(refusedAuth);
   }
 
   // Sequential, and with no lock of its own. Two items in one collection share

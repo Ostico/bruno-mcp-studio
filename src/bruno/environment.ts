@@ -18,7 +18,7 @@ import {
   EnvVariable,
   EnvironmentConflict,
 } from './types.js';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlForEdit, parseYamlText, plainText } from './yaml-read.js';
 import { detectFormat, type CollectionFormat } from './format-detector.js';
 import { generateYamlEnvironment } from './yaml-generator.js';
 import { parseBruEnvironment, parseBruEnvironmentFile, generateBruEnvironmentFull } from './bru-parser.js';
@@ -77,7 +77,7 @@ function refuseExistingEnvironment(
   requested: EnvVariable[],
 ): FileOperationResult {
   const existing = (existingVars ?? []).map((v) => {
-    const entry: { name: string; secret?: boolean; disabled?: boolean } = { name: v.name };
+    const entry: { name: string; secret?: boolean; disabled?: boolean } = { name: plainText(v.name) };
     if (v.secret === true) entry.secret = true;
     if (v.disabled === true) entry.disabled = true;
     return entry;
@@ -133,8 +133,12 @@ function describeExistingVars(
  * in its own store, never in the file — so it reads back with an empty value
  * and `secret: true`.
  */
-function parseYamlEnvironmentFile(content: string, environmentName: string): EnvFile {
-  const parsed = (parseYaml(content) ?? {}) as Record<string, unknown>;
+export function parseYamlEnvironmentFile(
+  content: string,
+  environmentName: string,
+  read = parseYamlText,
+): EnvFile & { variables: EnvVariable[] } {
+  const parsed = (read(content) ?? {}) as Record<string, unknown>;
 
   const variables: EnvVariable[] = [];
   if (Array.isArray(parsed.variables)) {
@@ -152,7 +156,7 @@ function parseYamlEnvironmentFile(content: string, environmentName: string): Env
     }
   }
 
-  const envFile: EnvFile = { name: environmentName, variables };
+  const envFile: EnvFile & { variables: EnvVariable[] } = { name: environmentName, variables };
   const fileExtra = collectUnmodelledKeys(parsed, YAML_ENV_FILE_KEYS);
   if (fileExtra) envFile.extra = fileExtra;
   return envFile;
@@ -271,7 +275,7 @@ export class EnvironmentManager {
 
     try {
       return format === 'yaml'
-        ? parseYamlEnvironmentFile(content, '')
+        ? parseYamlEnvironmentFile(content, '', parseYamlForEdit)
         : parseBruEnvironmentFile(content);
     } catch {
       return {};
@@ -292,7 +296,7 @@ export class EnvironmentManager {
       const envContent = await fs.readFile(envFilePath, 'utf-8');
 
       if (detection.format === 'yaml') {
-        const parsed = parseYaml(envContent) as Record<string, unknown>;
+        const parsed = parseYamlText(envContent) as Record<string, unknown>;
         const variables: Record<string, string | number | boolean> = {};
         if (Array.isArray(parsed?.variables)) {
           for (const v of parsed.variables as Array<Record<string, unknown>>) {
@@ -335,6 +339,19 @@ export class EnvironmentManager {
    * that gets deleted from the file on the next edit.
    */
   async loadEnvironmentFile(collectionPath: string, environmentName: string): Promise<EnvFile> {
+    return this.readEnvironmentFile(collectionPath, environmentName, parseYamlText);
+  }
+
+  /** The same model, for a caller that writes it back: its numbers are kept as the file spells them. */
+  private async loadEnvironmentForEdit(collectionPath: string, environmentName: string): Promise<EnvFile> {
+    return this.readEnvironmentFile(collectionPath, environmentName, parseYamlForEdit);
+  }
+
+  private async readEnvironmentFile(
+    collectionPath: string,
+    environmentName: string,
+    read: (content: string) => unknown,
+  ): Promise<EnvFile> {
     assertPlainEnvironmentName(environmentName);
     try {
       const detection = await detectFormat(collectionPath);
@@ -343,7 +360,7 @@ export class EnvironmentManager {
       const envContent = await fs.readFile(envFilePath, 'utf-8');
 
       if (detection.format === 'yaml') {
-        return parseYamlEnvironmentFile(envContent, environmentName);
+        return parseYamlEnvironmentFile(envContent, environmentName, read);
       }
 
       return { ...parseBruEnvironmentFile(envContent), name: environmentName };
@@ -369,7 +386,7 @@ export class EnvironmentManager {
     environmentName: string,
   ): Promise<Record<string, unknown> | undefined> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       return envFile.extra;
     } catch {
       return undefined;
@@ -464,9 +481,9 @@ export class EnvironmentManager {
     overrides: Record<string, string | number | boolean>
   ): Promise<FileOperationResult> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const byName = new Map<string, EnvVariable>();
-      for (const v of envFile.variables ?? []) byName.set(v.name, v);
+      for (const v of envFile.variables ?? []) byName.set(plainText(v.name), v);
 
       for (const [key, value] of Object.entries(overrides)) {
         // Overlay the new value onto the existing variable rather than
@@ -474,7 +491,7 @@ export class EnvironmentManager {
         // field, which is how an overridden secret variable used to come back
         // as a plaintext one.
         const prev = byName.get(key);
-        byName.set(key, { ...prev, name: key, value });
+        byName.set(key, { ...prev, name: prev?.name ?? key, value });
       }
 
       return await this.writeEnvironmentVariables(
@@ -678,9 +695,9 @@ export class EnvironmentManager {
     secret?: boolean
   ): Promise<FileOperationResult> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
       const variables = envFile.variables ?? [];
-      const idx = variables.findIndex(v => v.name === key);
+      const idx = variables.findIndex(v => plainText(v.name) === key);
       const prev = idx >= 0 ? variables[idx] : undefined;
 
       // Resolve the disabled flag: explicit `enabled` wins; otherwise preserve
@@ -692,7 +709,7 @@ export class EnvironmentManager {
 
       // Start from the existing variable so fields neither this method nor the
       // model names — a .yml `description`, say — survive the write.
-      const entry: EnvVariable = { ...prev, name: key, value };
+      const entry: EnvVariable = { ...prev, name: prev?.name ?? key, value };
       if (disabled === true) entry.disabled = true; else delete entry.disabled;
       if (isSecret) entry.secret = true; else delete entry.secret;
 
@@ -738,8 +755,8 @@ export class EnvironmentManager {
     key: string
   ): Promise<FileOperationResult> {
     try {
-      const envFile = await this.loadEnvironmentFile(collectionPath, environmentName);
-      const filtered = (envFile.variables ?? []).filter(v => v.name !== key);
+      const envFile = await this.loadEnvironmentForEdit(collectionPath, environmentName);
+      const filtered = (envFile.variables ?? []).filter(v => plainText(v.name) !== key);
 
       return await this.writeEnvironmentVariables(
         collectionPath,

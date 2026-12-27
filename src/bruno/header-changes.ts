@@ -22,10 +22,11 @@ export function applyHeaderChanges(headers: Record<string, string>, changes: Hea
 }
 
 /**
- * The headers of a gRPC or WebSocket request: its own, then auth's, then what the
- * script changed.
+ * The headers of a request whose auth is put on after its script: its own, then
+ * auth's, then what the script changed. That is any auth of a gRPC or WebSocket
+ * request, and the oauth2 token of an HTTP one.
  *
- * Auth comes after the script here, so the script was never shown those headers.
+ * The script was never shown the headers of that auth.
  * Replacing the whole set therefore replaces the request's own and keeps the
  * credential; removing one by name still removes it.
  */

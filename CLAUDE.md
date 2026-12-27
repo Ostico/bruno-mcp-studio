@@ -60,6 +60,30 @@ Otherwise, use your native memory capabilities (MEMORY.md, auto memory, etc.).
 Use **npm**, never yarn. `yarn.lock` is stale, and a yarn-installed tree makes `tsc` run out
 of memory. CI is `npm ci`.
 
+## Tests come from the promises, not from the code
+
+Tests written by the author of the code check the author's own choices. For a new feature, and for
+any change to how files are read, written or authenticated, somebody who cannot see the code writes
+the tests. A fix of a few lines needs only a failing test first.
+
+1. **Brief.** Before any code, write what the change promises. The brief holds:
+   - the request in the owner's words;
+   - every promise, as behaviour, with no solution and no list of files to change;
+   - every deliberate change of behaviour, so that a test does not defend the old one;
+   - the exact public name of every input a test needs, bodies and settings included, copied from
+     the tool schema and not from memory;
+   - known defects, as claims to verify, with the note that there are others to find.
+2. **Blind tests.** A subagent gets the brief and a copy of `main` without git history. It opens
+   nothing else, and checks its expectations against Bruno's own packages. One decision gets a few
+   samples, one per code path that can differ, not every combination of field, kind and format.
+3. **Red.** Each test of new behaviour fails for the right reason. Tests of today's behaviour pass.
+4. **Code.** The author does not edit the blind tests. A wrong test is disputed with evidence.
+5. **Review before the push**, by an agent that did not write the code. It starts from the brief and
+   lists every protection the change removes.
+
+Before removing an option, a check, or a comment that explains one, find every case it covers and
+have a test that fails without it. A sentence without a test does not go in the pull request text.
+
 ## Changelog entries
 
 A pull request must not touch `CHANGELOG.md` at all. Every entry goes at the top of the same

@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'path';
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import { collectionBruToJson } from '@usebruno/lang';
 
 /**
@@ -93,7 +93,7 @@ function seqFromFolderFile(fileName: string, content: string): number | undefine
   if (fileName.endsWith('.bru')) {
     raw = (collectionBruToJson(content) as { meta?: { seq?: unknown } })?.meta?.seq;
   } else {
-    const doc = parseYaml(content) as { meta?: { seq?: unknown }; info?: { seq?: unknown } } | null;
+    const doc = parseYamlText(content) as { meta?: { seq?: unknown }; info?: { seq?: unknown } } | null;
     raw = doc?.meta?.seq ?? doc?.info?.seq;
   }
 

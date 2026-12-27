@@ -26,7 +26,8 @@ import { readBodyCapped } from './response-wrapper.js';
 import { validateUrl } from './url-validator.js';
 import { substitute } from './env-loader.js';
 import { effectiveAuth } from './effective-auth.js';
-import type { YamlRequest } from './types.js';
+import { readOAuth2, readTokenParameters, type TokenParameter } from './oauth2-config.js';
+import type { HeaderChanges, YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
 
 /** The oauth2 block as the internal model carries it. */
@@ -39,13 +40,19 @@ export interface OAuth2Config {
   username?: string;
   password?: string;
   credentialsPlacement?: string;
+  /** Which token of the answer to use: `access_token` unless the file says `id_token`. */
+  tokenSource?: string;
+  /** `written` is the name as the file has it, with its placeholders. */
+  parameters?: (TokenParameter & { written: string })[];
 }
 
 export interface TokenOutcome {
-  /** The access token, when one was obtained. */
+  /** The token to send, when one was obtained. */
   token?: string;
-  /** Why no token was obtained; reported as a request warning. */
+  /** Why no token was obtained. The request is not sent without it. */
   error?: string;
+  /** Why the request is sent without one all the same. */
+  warning?: string;
 }
 
 /** Bruno's file format has no timeout for the token request, so this is fixed. */
@@ -54,11 +61,27 @@ const TOKEN_TIMEOUT_MS = 30_000;
 /** Far above any real token answer, which is a few kilobytes. */
 const MAX_TOKEN_RESPONSE_BYTES = 1024 * 1024;
 
+/** Why a token request without an address is refused. */
+export const NO_TOKEN_URL = 'oauth2 has no access token URL, so no token could be fetched';
+
+const NOT_FETCHED = 'the oauth2 token was not fetched because the auth has autoFetchToken: false, and no earlier '
+  + 'request of the group fetched it; the request was sent without it';
+
 /** Grants that can complete without a human at a browser. */
 const AUTOMATABLE = new Set(['client_credentials', 'password']);
 
 export function isAutomatableGrant(grantType: string | undefined): boolean {
   return AUTOMATABLE.has(grantType ?? '');
+}
+
+/** Bruno sends the client in the body unless the file names the Basic header. */
+function clientInHeader({ credentialsPlacement }: OAuth2Config): boolean {
+  return credentialsPlacement === 'basic_auth_header';
+}
+
+/** The field of the answer that holds the token. */
+function tokenField({ tokenSource }: OAuth2Config): 'id_token' | 'access_token' {
+  return tokenSource === 'id_token' ? 'id_token' : 'access_token';
 }
 
 /**
@@ -85,8 +108,13 @@ export function isAutomatableGrant(grantType: string | undefined): boolean {
  * token cache is not somewhere a password should be readable.
  */
 function cacheKey(config: OAuth2Config): string {
+  // `written` is for an error message: two spellings of one name ask for the same token.
+  // So do two spellings of a header name that differ only in letter case.
+  const parameters = config.parameters?.map(
+    ({ name, value, sendIn }) => [sendIn === 'header' ? name.toLowerCase() : name, value, sendIn],
+  );
   const secret = createHash('sha256')
-    .update([config.clientSecret ?? '', config.password ?? ''].join('\0'))
+    .update([config.clientSecret ?? '', config.password ?? '', JSON.stringify(parameters)].join('\0'))
     .digest('hex');
 
   return [
@@ -95,6 +123,9 @@ function cacheKey(config: OAuth2Config): string {
     config.clientId,
     config.scope,
     config.username,
+    // As they are sent: a field left out and its default written out ask for the same token.
+    clientInHeader(config),
+    tokenField(config),
     secret,
   // Written as an escape, not as a literal NUL byte. The byte itself was in the
   // source until now, which made git classify the whole file as binary: every
@@ -117,6 +148,10 @@ export function createTokenCache(): TokenCache {
   return new Map();
 }
 
+function parametersIn(part: TokenParameter['sendIn'], config: OAuth2Config): NonNullable<OAuth2Config['parameters']> {
+  return (config.parameters ?? []).filter(({ sendIn }) => sendIn === part);
+}
+
 function formBody(config: OAuth2Config, useHeaderForClient: boolean): URLSearchParams {
   const body = new URLSearchParams();
   body.set('grant_type', config.grantType!);
@@ -131,7 +166,20 @@ function formBody(config: OAuth2Config, useHeaderForClient: boolean): URLSearchP
     if (config.clientId) body.set('client_id', config.clientId);
     if (config.clientSecret) body.set('client_secret', config.clientSecret);
   }
+  for (const { name, value } of parametersIn('body', config)) body.set(name, value);
   return body;
+}
+
+/** The parameter that no header can hold, named as the file writes it: a variable in the name can hold a credential. */
+function unsendableParameter(config: OAuth2Config): string | undefined {
+  return parametersIn('header', config).find(({ name, value }) => {
+    try {
+      new Headers([[name, value]]);
+      return false;
+    } catch {
+      return true;
+    }
+  })?.written;
 }
 
 /**
@@ -147,6 +195,11 @@ export async function fetchAccessToken(
   fetchFn: typeof fetch,
   cache: TokenCache,
 ): Promise<TokenOutcome> {
+  // Before the cache, which would answer with the name that another request has for it.
+  const unsendable = unsendableParameter(config);
+  if (unsendable !== undefined) {
+    return { error: `oauth2 token request failed: the additional parameter "${unsendable}" cannot be sent as a header` };
+  }
   const key = cacheKey(config);
   const cached = cache.get(key);
   if (cached) {
@@ -181,7 +234,7 @@ export async function resolveOAuth2(
     return {};
   }
 
-  const raw = effective as unknown as OAuth2Config;
+  const { autoFetchToken, ...raw } = readOAuth2(effective);
   if (!isAutomatableGrant(raw.grantType)) {
     // The unsupported-grant warning belongs with the other auth warnings, which
     // applyAuth already emits; saying it twice would double every report.
@@ -191,25 +244,80 @@ export async function resolveOAuth2(
   const resolve = (value: string | undefined): string | undefined =>
     typeof value === 'string' ? substitute(value, vars) : undefined;
 
-  return fetchAccessToken(
-    {
-      grantType: raw.grantType,
-      accessTokenUrl: resolve(raw.accessTokenUrl),
-      clientId: resolve(raw.clientId),
-      clientSecret: resolve(raw.clientSecret),
-      scope: resolve(raw.scope),
-      username: resolve(raw.username),
-      password: resolve(raw.password),
-      credentialsPlacement: raw.credentialsPlacement,
-    },
-    fetchFn,
-    cache,
-  );
+  const config: OAuth2Config = {
+    grantType: raw.grantType,
+    accessTokenUrl: resolve(raw.accessTokenUrl),
+    clientId: resolve(raw.clientId),
+    clientSecret: resolve(raw.clientSecret),
+    scope: resolve(raw.scope),
+    username: resolve(raw.username),
+    password: resolve(raw.password),
+    credentialsPlacement: raw.credentialsPlacement,
+    tokenSource: raw.tokenSource,
+    parameters: readTokenParameters(effective).map((parameter) => ({
+      ...parameter,
+      written: parameter.name,
+      name: substitute(parameter.name, vars),
+      value: substitute(parameter.value, vars),
+    // As in Bruno: a variable can leave a parameter without a name, and then it is not sent.
+    })).filter(({ name }) => name !== ''),
+  };
+  if (autoFetchToken === false && config.accessTokenUrl) {
+    // The file asks for no token request, but a token that the group already has is still used.
+    const known = await cache.get(cacheKey(config));
+    return known?.token === undefined ? { warning: NOT_FETCHED } : known;
+  }
+  return fetchAccessToken(config, fetchFn, cache);
+}
+
+/**
+ * The token of a request whose pre-request script has run, and the header changes of
+ * that script to send with it.
+ *
+ * A script can bring its own `Authorization` header, for a provider that needs
+ * something this server cannot do. That header is the one sent, so the request
+ * does not depend on the token and goes out when there is none.
+ *
+ * A header that the script only copied is not its own: `setHeaders({ ...getHeaders() })`
+ * gives back the value of the file, which the token replaces. Taken for a choice, it
+ * would send the request as somebody else. `shown` holds the headers the script was given.
+ */
+export async function tokenAfterScript(
+  yaml: YamlRequest,
+  rootChain: RootChain | undefined,
+  vars: Map<string, string>,
+  cache: TokenCache,
+  changes: HeaderChanges = {},
+  shown: Record<string, string> = {},
+): Promise<TokenOutcome & { changes: HeaderChanges }> {
+  const { token, error, warning } = await resolveOAuth2(yaml, rootChain, vars, cache);
+  // Another auth type, or no token to be fetched: nothing takes the place of a header.
+  if (token === undefined && error === undefined) return { warning, changes };
+
+  const isCredential = (name: string): boolean => name.toLowerCase() === 'authorization';
+  const before = Object.entries(shown).filter(([name]) => isCredential(name)).map(([, value]) => value.trim());
+  const given = Object.entries(changes.headers ?? {});
+  const own = given.filter(([name, value]) => !isCredential(name) || !before.includes(value.trim()));
+  const copied = own.length < given.length;
+  // A header that is set again after it was taken off is there, so the token is too.
+  const deletedHeaders = copied ? changes.deletedHeaders?.filter((name) => !isCredential(name)) : changes.deletedHeaders;
+  const kept: HeaderChanges = { ...changes, headers: Object.fromEntries(own), deletedHeaders };
+
+  if (own.some(([name]) => isCredential(name))) {
+    return {
+      changes: kept,
+      ...(error !== undefined
+        ? { warning: `${error}; the request was sent with the Authorization header that the pre-request script set` }
+        : {}),
+    };
+  }
+  // A script that takes the header off asks for no credential, but not for a failure to pass.
+  return { error, changes: kept, ...(deletedHeaders?.some(isCredential) ? {} : { token }) };
 }
 
 async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promise<TokenOutcome> {
   if (!config.accessTokenUrl) {
-    return { error: 'oauth2 has no access token URL, so no token could be fetched' };
+    return { error: NO_TOKEN_URL };
   }
 
   const check = await validateUrl(config.accessTokenUrl);
@@ -220,7 +328,7 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
   // Bruno offers the client credentials in the body or as HTTP Basic; body is
   // its default and the one RFC 6749 calls out for clients without a registered
   // secret, so an unset value follows it.
-  const useHeaderForClient = config.credentialsPlacement === 'basic_auth_header';
+  const useHeaderForClient = clientInHeader(config);
   const headers: Record<string, string> = {
     'Content-Type': 'application/x-www-form-urlencoded',
     Accept: 'application/json',
@@ -230,12 +338,26 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     headers.Authorization = `Basic ${Buffer.from(pair).toString('base64')}`;
   }
 
+  for (const { name, value } of parametersIn('header', config)) {
+    // One name in two spellings would be sent as one header with both values.
+    const same = Object.keys(headers).find((known) => known.toLowerCase() === name.toLowerCase());
+    if (same !== undefined) delete headers[same];
+    headers[name] = value;
+  }
+  const inQuery = parametersIn('query', config);
+  let url = config.accessTokenUrl;
+  if (inQuery.length > 0) {
+    const extended = new URL(url);
+    for (const { name, value } of inQuery) extended.searchParams.append(name, value);
+    url = extended.toString();
+  }
+
   let response: Response;
   let answer: { text: string; truncated: boolean };
   let pinned: DispatcherResult | undefined;
   try {
     pinned = await buildDispatcher({}, new URL(config.accessTokenUrl).hostname, check.addresses);
-    response = await checkedFetch(pinned?.fetch ?? fetchFn)(config.accessTokenUrl, {
+    response = await checkedFetch(pinned?.fetch ?? fetchFn)(url, {
       method: 'POST',
       headers,
       body: formBody(config, useHeaderForClient).toString(),
@@ -279,14 +401,17 @@ async function requestToken(config: OAuth2Config, fetchFn: typeof fetch): Promis
     };
   }
 
-  const token = (payload as { access_token?: unknown } | null)?.access_token;
-  if (typeof token !== 'string' || token.length === 0) {
+  const source = tokenField(config);
+  const token = (payload as Partial<Record<typeof source, unknown>> | null)?.[source];
+  // A header cannot begin or end with a space or a line break, and an endpoint can add one to its token.
+  const bare = typeof token === 'string' ? token.trim() : '';
+  if (bare === '') {
     // The error field is the provider's own words about what is wrong with the
     // credentials, and is worth more than a status code alone.
     const described = (payload as { error?: unknown } | null)?.error;
     const detail = typeof described === 'string' ? `: ${described}` : '';
-    return { error: `oauth2 token endpoint returned ${response.status} and no access_token${detail}` };
+    return { error: `oauth2 token endpoint returned ${response.status} and no ${source}${detail}` };
   }
 
-  return { token };
+  return { token: bare };
 }

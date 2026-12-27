@@ -5,7 +5,7 @@
  * Pure routing logic: no file I/O, no caching.
  */
 
-import { parse as parseYaml } from 'yaml';
+import { parseYamlText } from './yaml-read.js';
 import type { CollectionFormat } from './format-detector.js';
 import {
   parseBruRequest,
@@ -150,7 +150,7 @@ function parseYamlEnvironmentContent(
 ): EnvFile {
   let parsed: unknown;
   try {
-    parsed = parseYaml(content);
+    parsed = parseYamlText(content);
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);
     throw new BrunoError(

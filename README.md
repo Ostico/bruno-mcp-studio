@@ -61,7 +61,7 @@ The files are Bruno's, and what this server implements is meant to behave as it 
 
 ### Known limits
 
-- **Auth:** NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused. AWS Signature v4 is for HTTP requests, and takes its keys from the file or from variables: `profileName` is not read, because it would use the AWS keys of the machine that runs the collection.
+- **Auth:** NTLM and WSSE are not applied. The run warns and sends the HTTP request without the credential; a gRPC or WebSocket request is refused. AWS Signature v4 is for HTTP requests, and takes its keys from the file or from variables: `profileName` is not read, because it would use the AWS keys of the machine that runs the collection. An OAuth2 token always goes in the `Authorization` header: a run does not put it in the URL, and warns when the file asks for that.
 - **Script API:** the calls listed under [Scripts](#scripts) are the ones available. Others, such as `bru.sendRequest`, are not, and `require()` offers `crypto-js` and `tv4` only.
 - **Workspace global environments** are not read.
 - **The shell's environment** is not exposed as `{{process.env.NAME}}`. Only the collection's `.env` file is.
@@ -375,6 +375,8 @@ Notable options:
 - `body.type` — `json`, `text`, `xml`, `sparql`, `graphql`, `form-urlencoded`, `form-data`, `file`, `binary`, `none`
 - `body.type: "form-data"` — multipart uploads, per-part `contentType`, multi-file fields
 - `auth.type` — `bearer`, `basic`, `api-key`, `digest`, `oauth2`, `awsv4`, `inherit`, `none`
+- `auth.config`: the fields of the type. An unknown or missing field is refused, and the error lists those the type takes. An edit changes only the fields it names
+- `auth.config` for `oauth2`: `grantType` (`client_credentials`, `password`, `authorization_code`, `implicit`), `accessTokenUrl`, `clientId`, `clientSecret`, `scope`, and the other fields of the grant under Bruno's names, `additionalParameters` included. An edit of `additionalParameters` replaces the lists it names; an empty list removes that one, and `{}` removes all. A `.yml` file cannot hold a parameter with `enabled: false`. `read_request` shows a stored block in the same form
 - `scripts` — inline `pre-request`, `post-response`, `tests` (no separate `add_test_script` call needed)
 - `settings.timeout` — script and request timeout in ms; a script gets 300000 (5 minutes) at most
 
@@ -623,6 +625,8 @@ No script changes a file. Variables written by `setEnvVar` and `setCollectionVar
 
 On a gRPC request `req.setTimeout` is the call's deadline. `setMethod`, `setMaxRedirects` and, on a WebSocket request, `setTimeout` have nothing to act on there, and the result's `warnings` say so. On both, a generator such as `{{$guid}}` written in the URL or in a header runs again for `req`, so it does not show the value that was sent; set it with `bru.setVar` first if a test needs it.
 
+An OAuth2 token is fetched after the pre-request script, with the variables the script set, so `req` does not show it there. `setHeaders` keeps the token on the request and `deleteHeader("Authorization")` takes it off. An `Authorization` header that the script sets is sent in place of the token, also when no token can be had; in Bruno the token wins. A value that the script only copied from the request, as `req.setHeaders({ ...req.getHeaders() })` does, is replaced by the token.
+
 ### Steering the run
 
 `bru.setNextRequest("Name")` sends the group to the request with that name once this one is finished, forwards or backwards. The last script to call it decides, and `null` ends the group. Polling is the usual reason:
@@ -638,7 +642,7 @@ if (res.getBody().state !== "ready") {
 - A name the group does not have gives a warning on that result, and the run goes on with the next request.
 - More than 10,000 jumps count as an endless loop. The group stops with an `error`, which counts as one failure.
 - A request the run never reached is listed after the others with `skipped: true` and `skipReason: "script"`. It counts in `summary.skipped`, neither as passed nor as failed.
-- `bru.runner.skipRequest()` works in a pre-request script only. An OAuth2 token is fetched before that script runs, so its provider is still called.
+- `bru.runner.skipRequest()` works in a pre-request script only. No OAuth2 token is fetched for a request that is skipped.
 - `bru.runner.stopExecution()` ends its own group, or its own `data` row; the others run.
 - With `bail`, a failure stops the run whatever the scripts asked.
 - The requests of a `parallel` group have no order, so there `setNextRequest` only gives a warning, and `stopExecution` holds back the requests that have not started.

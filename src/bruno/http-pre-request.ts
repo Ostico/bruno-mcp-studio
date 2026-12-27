@@ -1,12 +1,15 @@
 /**
- * The pre-request phase of an HTTP request: run the script, then rebuild the
- * request from what it wrote and apply what it changed.
+ * The pre-request phase of an HTTP request: run the script, rebuild the request
+ * from what it wrote, get the oauth2 token with it, and apply what it changed.
  *
  * Its counterpart for gRPC and WebSocket is `transport-pre-request.ts`, which
  * has no built request to rebuild.
  */
 import { mergePreRequest, ownPreRequestScript } from './script-merge.js';
-import { applyHeaderChanges } from './header-changes.js';
+import { transportHeaders } from './header-changes.js';
+import { applyAuth } from './auth-apply.js';
+import type { TokenOutcome } from './auth-oauth2.js';
+import { findUnresolvedPlaceholders, substitute } from './env-loader.js';
 import { buildFetchOptions } from './fetch-options.js';
 import { resolveTimeout } from './request-limits.js';
 import {
@@ -17,18 +20,19 @@ import {
   type ScriptSurroundings,
 } from './script-scope.js';
 import type { ScriptRunner } from './sandbox-host.js';
-import type { MockRequestData } from './types.js';
+import type { HeaderChanges, MockRequestData } from './types.js';
 
 type BuiltRequest = Awaited<ReturnType<typeof buildFetchOptions>>;
 
 export interface HttpPreRequestInput extends ScriptSurroundings {
   scriptRunner: ScriptRunner;
-  /** The request as built from the templates, which the script sees and may change. */
-  built: BuiltRequest;
-  /** The variables it was built with. */
+  /** The variables to build the request with. */
   prepared: Map<string, string>;
   collectionRoot?: string;
-  oauth2Token?: string;
+  /** Asks for the oauth2 token, given the variables, the header changes of the script and the headers it was shown. */
+  token: (
+    vars: Map<string, string>, changes?: HeaderChanges, shown?: Record<string, string>,
+  ) => Promise<TokenOutcome & { changes: HeaderChanges }>;
 }
 
 export interface HttpPreRequestResult extends BuiltRequest {
@@ -41,15 +45,37 @@ export interface HttpPreRequestResult extends BuiltRequest {
   error?: string;
 }
 
+/** The warnings of a result, each once. */
+function eachOnce(...warnings: Array<string | undefined>): string[] {
+  return [...new Set(warnings.filter((warning) => warning !== undefined))];
+}
+
 export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<HttpPreRequestResult> {
   const { yaml, rootChain, scriptRunner } = input;
-  let { built: request, prepared } = input;
-  const preScript = mergePreRequest(rootChain?.scripts ?? [], ownPreRequestScript(yaml));
-  if (!preScript) return { ...request, prepared };
+  let { prepared } = input;
+  const build = (token?: string): Promise<BuiltRequest> =>
+    buildFetchOptions(yaml, prepared, input.collectionRoot, rootChain, token);
 
+  const preScript = mergePreRequest(rootChain?.scripts ?? [], ownPreRequestScript(yaml));
+  if (!preScript) {
+    const { token, error, warning } = await input.token(prepared);
+    if (error !== undefined) {
+      return {
+        url: substitute(yaml.http?.url ?? '', prepared),
+        options: { method: yaml.http?.method },
+        prepared,
+        refused: error,
+      };
+    }
+    const request = await build(token);
+    return { ...request, prepared, warnings: eachOnce(...(request.warnings ?? []), warning) };
+  }
+
+  let request = await build();
+  const shown = describeHttpRequest(input, request, prepared, resolveTimeout(yaml.settings?.timeout).timeoutMs);
   const result = await scriptRunner.runPreRequestScript(
     preScript,
-    describeHttpRequest(input, request, prepared, resolveTimeout(yaml.settings?.timeout).timeoutMs),
+    shown,
     scriptOptions(input, prepared),
   );
 
@@ -62,39 +88,57 @@ export async function runHttpPreRequest(input: HttpPreRequestInput): Promise<Htt
     // already-substituted output), so the template-injection mitigation is
     // unchanged, and it re-derives auth, warnings and the credential names from
     // the new variables rather than leaving them computed from the stale set.
-    //
-    // The oauth2 token goes in again: it was fetched before this script ran and
-    // is not part of any template, so a rebuild that omits it rebuilds the
-    // request as nobody. That failure is silent, since the request still goes
-    // out, and against an endpoint permitting anonymous access it passes.
     prepared = currentVariables(input);
-    request = await buildFetchOptions(
-      yaml,
-      prepared,
-      input.collectionRoot,
-      rootChain,
-      input.oauth2Token,
-    );
+    request = await build();
   }
+
+  const { mutations } = result;
+  // A request that will not be sent asks for no token.
+  const oauth = result.error !== undefined || input.flow.skip
+    ? { changes: mutations }
+    : await input.token(prepared, mutations, shown.headers);
+  // Put on the request as it is, not with one more build: a `{{$guid}}` in the body
+  // would come out different from the one that the script read, and may have signed.
+  const credential = placeToken(input, prepared, oauth.token);
 
   // The script's own changes go on LAST, so they win over template and variable
   // values whether or not the request was rebuilt.
-  const { mutations } = result;
   const { options } = request;
   // Upper case, as it goes out under Bruno; fetch leaves a lower-case `patch` as it is.
   if (mutations.method) options.method = mutations.method.toUpperCase();
-  applyHeaderChanges(options.headers as Record<string, string>, mutations);
+  options.headers = transportHeaders(options.headers as Record<string, string>, credential.headers, oauth.changes);
   if (mutations.body !== undefined) {
     options.body = typeof mutations.body === 'string' ? mutations.body : JSON.stringify(mutations.body);
   }
   return {
     ...request,
+    warnings: eachOnce(...(request.warnings ?? []), ...credential.warnings, oauth.warning),
+    refused: oauth.error ?? credential.refused ?? request.refused,
     prepared,
     url: mutations.url || request.url,
     timeout: mutations.timeout,
     maxRedirects: mutations.maxRedirects,
     error: result.error,
   };
+}
+
+/** The header that holds an oauth2 token, and what is to be said about it. */
+function placeToken(
+  { yaml, rootChain }: ScriptSurroundings,
+  vars: Map<string, string>,
+  token: string | undefined,
+): { headers: Record<string, string>; warnings: string[]; refused?: string } {
+  const headers: Record<string, string> = {};
+  const warnings: string[] = [];
+  if (token === undefined) return { headers, warnings };
+
+  const unresolved = new Set<string>();
+  const outcome = applyAuth(yaml.http?.auth, headers, (template) => {
+    for (const name of findUnresolvedPlaceholders(template, vars)) unresolved.add(name);
+    return substitute(template, vars);
+  }, warnings, [], rootChain?.auth, token);
+  warnings.push(...[...unresolved].map((name) => `unresolved variable: {{${name}}}`));
+  return { headers, warnings, refused: outcome.outcome === 'refused' ? outcome.reason : undefined };
 }
 
 /** The request as `req` shows it. */

@@ -34,6 +34,7 @@ import {
   YamlVar,
   YamlVars,
 } from './types.js';
+import { plainText } from './yaml-read.js';
 
 /** True for body types that serialize as multipart/form-data. */
 export function isMultipartBodyType(type: string): boolean {
@@ -373,7 +374,7 @@ export function toBrunoAuthMode(type: AuthType | undefined): BruAuthMode {
  * `header` / `query`. Callers may pass either, and the legacy one is translated
  * rather than written through.
  */
-export function toBruApiKeyPlacement(config: Record<string, string>): 'header' | 'queryparams' {
+export function toBruApiKeyPlacement(config: Record<string, unknown>): 'header' | 'queryparams' {
   const raw = config.placement ?? config.in;
   return raw === 'queryparams' || raw === 'query' ? 'queryparams' : 'header';
 }
@@ -388,7 +389,7 @@ export function toBruApiKeyPlacement(config: Record<string, string>): 'header' |
  * branch and the placement is dropped. `.yml` also names the key `placement`,
  * not `in`.
  */
-export function toYamlApiKeyPlacement(config: Record<string, string>): 'header' | 'query' {
+export function toYamlApiKeyPlacement(config: Record<string, unknown>): 'header' | 'query' {
   const raw = config.placement ?? config.in;
   return raw === 'queryparams' || raw === 'query' ? 'query' : 'header';
 }
@@ -445,7 +446,7 @@ export function mergeYamlHeaderList(
 ): YamlHeader[] {
   const merged: YamlHeader[] = [...(existing ?? [])];
   for (const [name, value] of Object.entries(updates)) {
-    const at = merged.findIndex((header) => header.name === name);
+    const at = merged.findIndex((header) => plainText(header.name) === name);
     if (at >= 0) {
       const { disabled: _wasDisabled, ...rest } = merged[at];
       merged[at] = { ...rest, value };
