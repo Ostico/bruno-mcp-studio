@@ -29,7 +29,7 @@
  */
 import { isAssertOperator, isUnaryOperator } from './assert-operators.js';
 import { YamlAssertion, YamlVar } from './types.js';
-import { listText, toJsonText } from './yaml-read.js';
+import { plainText, textOf, toJsonText } from './yaml-read.js';
 
 /**
  * Split Bruno's packed `"<operator> <value>"` into upstream's two fields.
@@ -67,7 +67,7 @@ export function joinAssertionValue(operator: unknown, value: unknown): string {
   const op = operator === undefined || operator === null ? 'eq' : String(operator);
   if (value === undefined || value === null) return op;
   // A list is the text `1,3`, as Bruno reads it: `between` takes its two bounds from that.
-  if (Array.isArray(value)) return `${op} ${listText(value)}`;
+  if (Array.isArray(value)) return `${op} ${textOf(value)}`;
   return `${op} ${typeof value === 'object' ? toJsonText(value) : String(value)}`;
 }
 
@@ -164,7 +164,7 @@ export function postResponseVarsToYaml(vars: YamlVar[]): Record<string, unknown>
   return vars.map((v) => ({
     type: 'set-variable',
     phase: 'after-response',
-    selector: { expression: v.value, method: 'jsonq' },
+    selector: { expression: plainText(v.value), method: 'jsonq' },
     variable: { name: v.name, scope: v.local === true ? 'request' : 'runtime' },
     ...(v.disabled === true ? { disabled: true } : {}),
   }));

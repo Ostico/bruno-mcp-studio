@@ -381,6 +381,21 @@ it.each([
   },
 );
 
+it('an edit of something else keeps the value of a list, wherever the file has it, and of a post-response number', async () => {
+  const content = ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/x',
+    '  headers:', '    - name: h', '      value: [1.10, 2]', '  params:', '    - name: q', '      value: [1.10, 2]', '      type: query',
+    'assert:', '  - name: res.body.n', '    value: [1.10, 2]',
+    'vars:', '  postResponse:', '    - name: v', '      value: 1.10', ''].join('\n');
+  const values = (text: string): unknown => {
+    const { http, vars } = parseYamlRequest(text);
+    return [http?.headers?.[0]?.value, http?.params?.[0]?.value, vars?.postResponse?.[0]?.value];
+  };
+  expect(values(content)).toEqual(['1.1,2', '1.1,2', '1.1']);
+  const after = await edit(await seedText(await collection('yml'), 'yml', content), { method: 'POST' });
+  expect(values(after)).toEqual(['1.1,2', '1.1,2', '1.1']);
+  expect(parseYamlRequest(after).assert).toEqual([{ name: 'res.body.n', value: 'eq 1.1,2' }]);
+});
+
 it.each([' pw', 'pw ', "'''pw'''", "'''pw"])('a password that a .bru file would change is refused, and stored in a .yml file (%j)', async (password) => {
   const auth = { type: 'digest', config: { username: 'ada', password } };
   for (const fmt of ['bru', 'yml'] as const) {

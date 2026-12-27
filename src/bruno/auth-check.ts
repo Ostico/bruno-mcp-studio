@@ -117,7 +117,9 @@ export class AuthCheck {
       passed.add(file);
       const target = await fs.readlink(file).catch(() => undefined);
       if (target === undefined) break;
-      file = await identityOf(path.resolve(path.dirname(file), target));
+      // Joined as text: `path.resolve` would drop `link/..`, and the disk goes through the link first.
+      const next = path.isAbsolute(target) ? target : `${path.dirname(file)}${path.sep}${target}`;
+      file = await identityOf(path.join(await realPathOf(path.dirname(next)), path.basename(next)));
     }
     return file;
   }

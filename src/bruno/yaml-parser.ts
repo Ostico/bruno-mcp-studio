@@ -1,4 +1,4 @@
-import { listText, parseYamlForEdit, parseYamlText, toJsonText, withNumbers } from './yaml-read.js';
+import { parseYamlForEdit, parseYamlText, textOf, toJsonText, withNumbers } from './yaml-read.js';
 import { toHttpMethod, toBodyType } from './parse-guards.js';
 import { normalizeTags } from './meta-tags.js';
 import {
@@ -142,7 +142,7 @@ function parseHeaders(raw: unknown): YamlHeader[] | undefined {
   return raw.map((h: Record<string, unknown>) => {
     const header: YamlHeader = {
       name: String(h.name ?? ''),
-      value: String(h.value ?? ''),
+      value: textOf(h.value),
     };
     // Without this the flag was dropped at parse time and the header came back
     // enabled, so a disabled credential header got sent.
@@ -348,7 +348,7 @@ function parseParams(raw: unknown): YamlParam[] {
     .map((p) => {
       const param: YamlParam = {
         name: String(p.name),
-        value: p.value === undefined || p.value === null ? '' : String(p.value),
+        value: textOf(p.value),
       };
       if (p.type === 'path' || p.type === 'query') param.type = p.type;
       if (p.disabled === true) param.disabled = true;
@@ -366,7 +366,7 @@ function parseAssertions(raw: unknown): YamlAssertion[] {
     .map((a) => {
       const assertion: YamlAssertion = {
         name: String(a.name),
-        value: a.value === undefined || a.value === null ? '' : String(a.value),
+        value: textOf(a.value),
       };
       if (a.disabled === true) assertion.disabled = true;
       return assertion;
@@ -381,7 +381,7 @@ function parseYamlVarList(raw: unknown): YamlVar[] {
     .map((v) => {
       const entry: YamlVar = {
         name: String(v.name),
-        value: Array.isArray(v.value) ? listText(v.value) : serializeVariableValue(v.value),
+        value: Array.isArray(v.value) ? textOf(v.value) : serializeVariableValue(v.value),
       };
       if (v.disabled === true) entry.disabled = true;
       if (v.local === true) entry.local = true;

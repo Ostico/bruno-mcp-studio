@@ -121,9 +121,14 @@ export function plainText(text: string): string {
   return text.startsWith(SPELLED) ? String(parseYamlText(text.slice(SPELLED.length))) : text;
 }
 
-/** A list as the one text a reader of the file has for it, such as `1,3`. */
-export function listText(list: unknown[]): string {
-  return list.map((item) => (Array.isArray(item) ? listText(item) : plainText(String(item ?? '')))).join(',');
+/**
+ * A value as the one text a reader of the file has for it: a list is `1,3`. A marked
+ * number that stands alone keeps its mark, because it is written back as a number.
+ */
+export function textOf(value: unknown): string {
+  if (Array.isArray(value)) return value.map((item) => plainText(textOf(item))).join(',');
+  // Not `String`, which throws for a mapping that has a key `toString`.
+  return typeof value === 'object' && value !== null ? '[object Object]' : String(value ?? '');
 }
 
 /** A text with every number that `parseYamlForEdit` marked as the file spelled it. */

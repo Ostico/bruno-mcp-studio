@@ -20,6 +20,7 @@ import { substitute } from './env-loader.js';
 import { effectiveAuth } from './effective-auth.js';
 import type { YamlRequest } from './types.js';
 import type { RootChain } from './collection-roots.js';
+import { textOf } from './yaml-read.js';
 
 export interface DigestCredentials {
   username: string;
@@ -63,10 +64,9 @@ export function digestRetryHeader(
     return null;
   }
 
-  const credential = (key: 'username' | 'password'): string => {
-    const raw = (effective as Record<string, unknown>)[key];
-    return typeof raw === 'string' ? substitute(raw, vars) : '';
-  };
+  // YAML reads an unquoted `12345` as a number.
+  const credential = (key: 'username' | 'password'): string =>
+    substitute(textOf((effective as Record<string, unknown>)[key]), vars);
 
   return buildDigestHeader(
     challenge,

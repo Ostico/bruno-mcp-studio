@@ -3,6 +3,7 @@
  * written by Bruno's packages, or as text where Bruno's writer cannot make them.
  */
 /* eslint-disable @typescript-eslint/no-explicit-any */
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { promises as fs } from 'fs';
 import { join } from 'path';
@@ -471,6 +472,20 @@ describe('a run follows the OAuth2 fields of the file', () => {
     });
     expect(JSON.stringify(result)).not.toContain('ACCESS-T');
   });
+
+  it.each([['12345', '12345'], ['true', 'true'], ['[a, 1]', 'a,1'], ['', '']])(
+    'a digest password written as %s in a .yml file answers the challenge as its text', async (written, password) => {
+      const root = await collection('yml');
+      await seedText(root, 'yml', ['info:', '  name: r', '  type: http', 'http:', '  method: GET', '  url: https://api.test/x',
+        '  auth:', '    type: digest', '    username: ada', `    password: ${written}`, ''].join('\n'));
+      apiAnswer = (call) => (call.headers.has('authorization') ? {}
+        : { status: 401, headers: { 'www-authenticate': 'Digest realm="r", nonce="n"' } });
+      await run(root);
+      const md5 = (text: string): string => createHash('md5').update(text).digest('hex');
+      const response = md5(`${md5(`ada:r:${password}`)}:n:${md5('GET:/x')}`);
+      expect(apiCalls.at(-1)!.headers.get('authorization')).toContain(`response="${response}"`);
+    },
+  );
 
   it('a disabled additional parameter of a .bru file is not sent', async () => {
     const root = await collection('bru');

@@ -19,6 +19,7 @@ import {
   type YamlAuth,
 } from './types.js';
 import { toBruApiKeyPlacement, toBrunoAuthMode, toYamlApiKeyPlacement } from './request-inputs.js';
+import { textOf } from './yaml-read.js';
 
 const USER = { fields: ['username', 'password'], required: ['username', 'password'] };
 
@@ -57,10 +58,9 @@ function mergeFields(type: AuthType, config: AuthConfig, stored?: Record<string,
 
   const merged: Record<string, unknown> = { ...stored, ...asStored(config, stored) };
   // Bruno stores a blank password, so a field the file has blank is no reason to refuse an edit.
-  // The number 0 and `false` of a YAML file are texts like any other.
-  const isBlank = (value: unknown): boolean => value === undefined || value === null || value === '';
-  const blankInFile = (name: string): boolean => stored !== undefined && name in stored && isBlank(stored[name]);
-  if (required.some((name) => isBlank(merged[name]) && !blankInFile(name))) {
+  // The number 0 and `false` of a YAML file are texts like any other, and an empty list is blank.
+  const blankInFile = (name: string): boolean => stored !== undefined && name in stored && textOf(stored[name]) === '';
+  if (required.some((name) => textOf(merged[name]) === '' && !blankInFile(name))) {
     throw new BrunoError(
       `${required.join(' and ')} ${required.length > 1 ? 'are' : 'is'} required for ${type} auth; `
         + `it takes: ${fields.join(', ')}`,
@@ -84,7 +84,7 @@ export function viewAuthFields(mode: string, stored: Record<string, unknown>): R
       .filter(([name]) => known.fields.includes(name) && !(name === 'in' && stored.placement))
       // YAML reads an unquoted `12345` as a number and a key without a value as null, and a write takes only texts.
       // This is the text that a run sends.
-      .map(([name, value]) => [name, String(value ?? '')]),
+      .map(([name, value]) => [name, textOf(value)]),
   );
 }
 

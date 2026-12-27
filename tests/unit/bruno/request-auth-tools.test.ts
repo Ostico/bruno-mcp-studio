@@ -495,7 +495,10 @@ it('a credential key without a value is shown blank and is accepted back', async
   await ok('write_request', { filePath: path, auth: { type: 'digest', config: auth.config } });
 });
 
-it.each([['[a, 1]', 'a,1'], ['{ a: 1 }', '[object Object]']])(
+it.each([
+  ['[a, 1]', 'a,1'], ['{ a: 1 }', '[object Object]'], ['{ toString: 1 }', '[object Object]'],
+  ['[{ toString: 1 }, b]', '[object Object],b'], ['[]', ''], ['[~]', ''],
+])(
   'a credential %s that is no text is shown as a run sends it and is accepted back', async (written, sent) => {
     const path = await seedText(await collection('yml'), 'yml', [
       'info:', '  name: List', '  type: http', 'http:', '  method: GET', '  url: https://api.test/items',

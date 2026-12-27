@@ -89,6 +89,19 @@ describe.each(FORMATS)('.%s', (fmt) => {
     expect(await check.refusal({ filePath: link }, PARTIAL)).toContain('are required');
   });
 
+  it('a link whose target leaves a linked folder is followed as the disk follows it', async () => {
+    const { path } = await twoPaths();
+    const root = join(path, '..');
+    await fs.mkdir(join(root, 'p', 'q'), { recursive: true });
+    const real = await seed(join(root, 'p'), fmt, brunoItem('http', { mode: 'digest', digest: { username: 'ada', password: 'pw' } }));
+    await fs.symlink(join('p', 'q'), join(root, 'dq'));
+    const link = join(root, `away.${fmt}`);
+    await fs.symlink(`dq/../seeded.${fmt}`, link);
+    const check = new AuthCheck();
+    await check.refusal({ filePath: real }, NONE);
+    expect(await check.refusal({ filePath: link }, PARTIAL)).toContain('are required');
+  });
+
   it('links that go round in a circle are left to the write', async () => {
     const root = await collection(fmt);
     const [one, two] = ['one', 'two'].map((name) => join(root, `${name}.${fmt}`));
