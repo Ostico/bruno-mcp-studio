@@ -396,6 +396,13 @@ it('an edit of something else keeps the value of a list, wherever the file has i
   expect(parseYamlRequest(after).assert).toEqual([{ name: 'res.body.n', value: 'eq 1.1,2' }]);
 });
 
+it.each([['!!binary aGk=', 'hi'], ['[!!binary aGk=, 2]', 'hi,2']])('an edit of something else keeps a header written as %s', async (written, text) => {
+  const content = ['info:', '  name: r', '  type: http', '  seq: 1', 'http:', '  method: GET', '  url: https://api.test/x',
+    '  headers:', '    - name: h', `      value: ${written}`, ''].join('\n');
+  const after = await edit(await seedText(await collection('yml'), 'yml', content), { method: 'POST' });
+  expect(parseYamlRequest(after).http?.headers?.[0]?.value).toBe(text);
+});
+
 it.each([' pw', 'pw ', "'''pw'''", "'''pw"])('a password that a .bru file would change is refused, and stored in a .yml file (%j)', async (password) => {
   const auth = { type: 'digest', config: { username: 'ada', password } };
   for (const fmt of ['bru', 'yml'] as const) {

@@ -127,8 +127,12 @@ export function plainText(text: string): string {
  */
 export function textOf(value: unknown): string {
   if (Array.isArray(value)) return value.map((item) => plainText(textOf(item))).join(',');
-  // Not `String`, which throws for a mapping that has a key `toString`.
-  return typeof value === 'object' && value !== null ? '[object Object]' : String(value ?? '');
+  try {
+    return String(value ?? '');
+  } catch {
+    // A mapping that has a key `toString`.
+    return '[object Object]';
+  }
 }
 
 /** A text with every number that `parseYamlForEdit` marked as the file spelled it. */
